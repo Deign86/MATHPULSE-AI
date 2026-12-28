@@ -375,13 +375,14 @@ PREDICT_RISK_CACHE_TTL_SECONDS = max(30, int(os.getenv("PREDICT_RISK_CACHE_TTL_S
 LEARNING_PATH_CACHE_TTL_SECONDS = max(30, int(os.getenv("LEARNING_PATH_CACHE_TTL_SECONDS", "300")))
 DAILY_INSIGHT_CACHE_TTL_SECONDS = max(30, int(os.getenv("DAILY_INSIGHT_CACHE_TTL_SECONDS", "180")))
 
-ALLOWED_UPLOAD_EXTENSIONS: Set[str] = {".csv", ".xlsx", ".xls", ".pdf"}
+ALLOWED_UPLOAD_EXTENSIONS: Set[str] = {".csv", ".xlsx", ".xls", ".pdf", ".docx"}
 ALLOWED_UPLOAD_MIME_TYPES: Set[str] = {
     "text/csv",
     "application/csv",
     "application/vnd.ms-excel",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/octet-stream",
 }
 ALLOWED_COURSE_MATERIAL_EXTENSIONS: Set[str] = {".pdf", ".docx", ".txt"}
@@ -8156,6 +8157,29 @@ async def delete_class_section(request: Request, class_section_id: str):
     return {"success": True, "deletedDocs": deleted, "classSectionId": class_section_id}
 
 
+def _read_docx_class_record(contents: bytes) -> Any:
+    """Read the largest table of a Word class record; its first row holds the column names."""
+    import pandas as pd
+    from docx import Document
+
+    try:
+        tables = Document(io.BytesIO(contents)).tables
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="This Word file could not be read. Save it as .docx and try again.") from exc
+
+    rows = [
+        [cell.text.strip() for cell in row.cells]
+        for row in max(tables, key=lambda table: len(table.rows), default=None).rows
+    ] if tables else []
+    if len(rows) < 2:
+        raise HTTPException(status_code=400, detail="No class record table found in the Word file")
+
+    header = rows[0]
+    if len(set(header)) != len(header) or "" in header:
+        raise HTTPException(status_code=400, detail="Every column of the Word table needs its own name in the first row")
+    return pd.DataFrame([row for row in rows[1:] if any(row) and len(row) == len(header)], columns=header)
+
+
 @app.post("/api/upload/class-records")
 async def upload_class_records(
     request: Request,
@@ -8256,7 +8280,7 @@ async def upload_class_records(
                 if ext not in ALLOWED_UPLOAD_EXTENSIONS:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Unsupported file format: {filename}. Use .csv, .xlsx, .xls, or .pdf",
+                        detail=f"Unsupported file format: {filename}. Use .csv, .xlsx, .xls, .pdf, or .docx",
                     )
 
                 if (upload.content_type or "").lower() not in ALLOWED_UPLOAD_MIME_TYPES:
@@ -8286,10 +8310,12 @@ async def upload_class_records(
                         df = pd.DataFrame(rows[1:], columns=rows[0])
                     else:
                         raise HTTPException(status_code=400, detail="No tables found in PDF")
+                elif ext == ".docx":
+                    df = _read_docx_class_record(contents)
                 else:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Unsupported file format: {filename}. Use .csv, .xlsx, or .pdf",
+                        detail=f"Unsupported file format: {filename}. Use .csv, .xlsx, .pdf, or .docx",
                     )
 
                 if df is None or df.empty:

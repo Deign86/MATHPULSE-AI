@@ -298,7 +298,7 @@ export const syncLeaderboardCollection = functions.https.onCall(async (data, con
   }
 
   const db = admin.firestore();
-  const batch = db.batch();
+  let batch = db.batch();
   let synced = 0;
   let errors = 0;
 
@@ -323,6 +323,7 @@ export const syncLeaderboardCollection = functions.https.onCall(async (data, con
       // Commit in batches of 500
       if (synced % 500 === 0) {
         await batch.commit();
+        batch = db.batch();
         functions.logger.info(`[LEADERBOARD] Synced ${synced} users...`);
       }
     } catch (err) {

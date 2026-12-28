@@ -129,8 +129,6 @@ export async function checkAndAwardAchievements(
     const earned = evaluateCondition(achievement, progress, user);
     if (earned) {
       newlyUnlocked.push(toUnlockedAchievement(achievement));
-      // Award XP
-      await awardXP(userId, achievement.xpReward, 'achievement_unlocked', `Unlocked: ${achievement.title}`);
     }
   }
 
@@ -152,6 +150,11 @@ export async function checkAndAwardAchievements(
       },
       { merge: true }
     );
+
+    // Award XP only once the unlock is saved, so a failed save cannot pay it again.
+    for (const achievement of newlyUnlocked) {
+      await awardXP(userId, achievement.xpReward, 'achievement_unlocked', `Unlocked: ${achievement.title}`);
+    }
   }
 
   return newlyUnlocked;
@@ -297,12 +300,12 @@ function evaluateCondition(
 }
 
 /** Convert an AchievementConfig to the Firestore-friendly UnlockedAchievement shape. */
-function toUnlockedAchievement(achievement: AchievementConfig): UnlockedAchievement {
+export function toUnlockedAchievement(achievement: AchievementConfig): UnlockedAchievement {
   return {
     id: achievement.id,
     title: achievement.title,
     description: achievement.description,
-    iconName: achievement.icon.name, // Lucide icon display name e.g. "BookOpen"
+    iconName: achievement.icon.displayName ?? '', // Lucide icon display name e.g. "BookOpen"
     iconColor: achievement.iconColor,
     xpReward: achievement.xpReward,
     condition: achievement.condition,

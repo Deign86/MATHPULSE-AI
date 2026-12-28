@@ -476,7 +476,7 @@ export const ACHIEVEMENTS: AchievementConfig[] = [
   {
     id: 'social_first_friend',
     title: 'Friendship Starter',
-    description: 'Send your first friend request',
+    description: 'Make your first friend on MathPulse',
     icon: UserPlus,
     iconColor: 'text-green-400',
     xpReward: 25,

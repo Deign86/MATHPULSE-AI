@@ -1,6 +1,7 @@
 """
 MathPulse AI - Practice Center Router
 POST /api/practice/generate  - Generate MCQ practice session via AI
+POST /api/practice/flashcards - Generate review flashcards for one topic via AI
 POST /api/practice/submit     - Score session, persist result, update XP
 GET  /api/practice/stats/{userId}    - Aggregated stats + recent sessions
 GET  /api/practice/history/{userId}  - Paginated session history
@@ -44,6 +45,13 @@ class PracticeGenerateRequest(BaseModel):
     count: int = Field(default=5, ge=1, le=20)
 
 
+class FlashcardsRequest(BaseModel):
+    userId: str
+    subject: str = Field(min_length=1, max_length=120)
+    topic: str = Field(min_length=1, max_length=200)
+    count: int = Field(default=8, ge=1, le=15)
+
+
 class AnswerItem(BaseModel):
     question_id: str
     selected_index: int
@@ -72,6 +80,15 @@ class PracticeGenerateResponse(BaseModel):
     session_id: str
     questions: List[PracticeQuestion]
     generated_at: str
+
+
+class Flashcard(BaseModel):
+    front: str
+    back: str
+
+
+class FlashcardsResponse(BaseModel):
+    cards: List[Flashcard]
 
 
 class PerQuestionFeedback(BaseModel):
@@ -288,6 +305,31 @@ async def generate_practice(request: Request, body: PracticeGenerateRequest):
         questions=questions,
         generated_at=generated_at,
     )
+
+
+@router.post("/flashcards", response_model=FlashcardsResponse)
+async def generate_flashcards(request: Request, body: FlashcardsRequest):
+    """Generate question/answer flashcards for a topic the student wants to review."""
+    _authenticate(request, body.userId)
+
+    system_prompt = (
+        "You write review flashcards for Grade 11 mathematics students in the Philippines. "
+        "Write everything in English. Each card tests one definition, formula, or single-step skill. "
+        "The front is a short question; the back is the answer in at most two sentences. "
+        "Check every answer before writing it. Put math in LaTeX between single dollar signs. "
+        'Return ONLY valid JSON: {"cards": [{"front": "...", "back": "..."}]}.'
+    )
+    user_message = f"Write {body.count} flashcards for {body.subject}, topic: {body.topic}. Return only the JSON."
+    raw_cards = _parse_questions_response(await _call_claude(system_prompt, user_message), body.count)
+
+    cards = [
+        Flashcard(front=str(card["front"]), back=str(card["back"]))
+        for card in raw_cards
+        if card.get("front") and card.get("back")
+    ]
+    if not cards:
+        raise HTTPException(status_code=500, detail="AI response missing flashcards. Please try again.")
+    return FlashcardsResponse(cards=cards)
 
 
 @router.post("/submit", response_model=PracticeSubmitResponse)

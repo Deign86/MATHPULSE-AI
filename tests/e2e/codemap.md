@@ -1,7 +1,7 @@
 # tests/e2e/
 
 ## Responsibility
-Agentic browser end-to-end suites driven by the tester-army/e2e runner (v0.18.0). They cover every reachable feature for signed-out visitors, students, teachers and admins against local dev servers.
+Agentic browser end-to-end suites driven by the e2e-inc/e2e runner (v0.26.1). They cover every reachable feature for signed-out visitors, students, teachers and admins against local dev servers.
 
 ## Design
 - `auth.setup.e2e.ts` signs in each e2e account once and saves the sessions `student`, `student2`, `teacher` and `admin`. Tests declare `{ session: '<name>' }` and start signed in. `smoke.e2e.ts` still exercises the agent-driven sign-in path.
@@ -30,6 +30,6 @@ The local app talks to the live Firebase project `mathpulse-ai-2026`:
 3. The run writes `.e2e/report.json` plus per-attempt traces under `.e2e/artifacts/`.
 
 ## Integration
-- Consumed by manual regression verification; no CI job runs e2e.
+- Consumed by manual regression verification; no CI job runs this suite. CI runs `tests/e2e-emulator/` (`e2e.emulator.config.ts`), which uses local Firebase emulators instead of the live project.
 - Depends on the local frontend (the runner starts Vite), the local backend (`backend/.env` secrets) and the e2e role accounts.
 - Keep suites local-only (`127.0.0.1`); never point the runner at the production hosting URL.

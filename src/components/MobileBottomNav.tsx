@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Home, BookOpen, Bot, BarChart3, Sparkles, Swords, Trophy, ChevronRight, User, Settings, LogOut } from 'lucide-react';
+import { Home, BookOpen, Bot, BarChart3, ListTodo, Sparkles, Swords, Trophy, UserPlus, ChevronRight, User, Settings, LogOut } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface MobileBottomNavProps {
@@ -29,9 +29,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const menu = tourMenu === 'Modules' || tourMenu === 'Grades' ? 'modules'
+    const menu = tourMenu === 'Modules' || tourMenu === 'Grades' || tourMenu === 'Tasks' ? 'modules'
       : tourMenu === 'AI Chat' || tourMenu === 'Avatar Studio' ? 'ai'
-      : tourMenu === 'Quiz Battle' || tourMenu === 'Leaderboard' ? 'battle'
+      : tourMenu === 'Quiz Battle' || tourMenu === 'Leaderboard' || tourMenu === 'Friends' ? 'battle'
       : tourMenu === 'Profile' ? 'profile' : null;
     setOpenMenu(menu);
   }, [tourMenu]);
@@ -52,9 +52,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     setOpenMenu(null);
   };
 
-  const isModulesActive = activeTab === 'Modules' || activeTab === 'Grades';
+  const isModulesActive = activeTab === 'Modules' || activeTab === 'Grades' || activeTab === 'Tasks';
   const isAIActive = activeTab === 'AI Chat' || activeTab === 'Avatar Studio';
-  const isBattleActive = activeTab === 'Quiz Battle' || activeTab === 'Leaderboard';
+  const isBattleActive = activeTab === 'Quiz Battle' || activeTab === 'Leaderboard' || activeTab === 'Friends';
   const isProfileActive = activeTab === 'Settings' || activeTab === 'Profile' || activeTab === 'profile';
 
   // Highlight one bar button at a time: an open popup takes precedence over the current page's tab.
@@ -323,6 +323,25 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     <ChevronRight size={14} className="opacity-70" />
                   </button>
 
+                  <button
+                    type="button"
+                    data-tour-nav="Tasks"
+                    onClick={() => handleSelectTabAndClose('Tasks')}
+                    className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-display font-bold transition-all active:scale-95 ${
+                      activeTab === 'Tasks'
+                        ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${activeTab === 'Tasks' ? 'bg-white/20' : 'bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600'}`}>
+                        <ListTodo size={16} aria-hidden="true" />
+                      </div>
+                      <span>Tasks</span>
+                    </div>
+                    <ChevronRight size={14} className="opacity-70" />
+                  </button>
+
                   {/* Triangle pointer */}
                   <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-white dark:bg-slate-900 border-r border-b border-purple-200 dark:border-purple-800/80 rotate-45" />
                 </motion.div>
@@ -331,7 +350,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu(prev => prev === 'modules' ? null : 'modules')}
-              aria-label="Module Options: Modules and Assessment"
+              aria-label="Module Options: Modules, Assessment and Tasks"
               aria-expanded={openMenu === 'modules'}
               aria-haspopup="true"
               className={`flex flex-col items-center justify-center w-full min-w-[48px] min-h-[48px] py-1 px-1 rounded-xl transition-all active:scale-95 ${
@@ -411,6 +430,25 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     <ChevronRight size={14} className="opacity-70" />
                   </button>
 
+                  <button
+                    type="button"
+                    data-tour-nav="Friends"
+                    onClick={() => handleSelectTabAndClose('Friends')}
+                    className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-display font-bold transition-all active:scale-95 ${
+                      activeTab === 'Friends'
+                        ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-purple-950/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${activeTab === 'Friends' ? 'bg-white/20' : 'bg-amber-100 dark:bg-amber-900/50 text-amber-600'}`}>
+                        <UserPlus size={16} aria-hidden="true" />
+                      </div>
+                      <span>Friends</span>
+                    </div>
+                    <ChevronRight size={14} className="opacity-70" />
+                  </button>
+
                   {/* Triangle pointer */}
                   <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-white dark:bg-slate-900 border-r border-b border-purple-200 dark:border-purple-800/80 rotate-45" />
                 </motion.div>
@@ -464,16 +502,16 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         </div>
       </div>
 
-      {/* ─── TABLET VIEW (md: to lg:): 7 primary nav items, no Profile button ─── */}
+      {/* ─── TABLET VIEW (md: to lg:): 9 primary nav items, no Profile button ─── */}
       <div className="hidden md:block relative">
-        <div className="flex items-center justify-around max-w-2xl mx-auto gap-1">
+        <div className="flex items-center justify-around max-w-3xl mx-auto gap-0.5">
           {/* 1. Dashboard */}
           <button
             type="button"
             data-tour-nav="Dashboard"
             onClick={() => onSelectTab('Dashboard')}
             aria-current={activeTab === 'Dashboard' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all active:scale-95 ${
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
               activeTab === 'Dashboard'
                 ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
                 : 'text-slate-500 hover:text-slate-800'
@@ -489,7 +527,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             data-tour-nav="Modules"
             onClick={() => onSelectTab('Modules')}
             aria-current={activeTab === 'Modules' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all active:scale-95 ${
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
               activeTab === 'Modules'
                 ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
                 : 'text-slate-500 hover:text-slate-800'
@@ -505,7 +543,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             data-tour-nav="Grades"
             onClick={() => onSelectTab('Grades')}
             aria-current={activeTab === 'Grades' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all active:scale-95 ${
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
               activeTab === 'Grades'
                 ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
                 : 'text-slate-500 hover:text-slate-800'
@@ -513,6 +551,21 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           >
             <BarChart3 size={20} className={activeTab === 'Grades' ? 'stroke-[2.4]' : 'stroke-[1.8]'} />
             <span className="text-[11px] mt-1 font-display">Assessment</span>
+          </button>
+
+          <button
+            type="button"
+            data-tour-nav="Tasks"
+            onClick={() => onSelectTab('Tasks')}
+            aria-current={activeTab === 'Tasks' ? 'page' : undefined}
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
+              activeTab === 'Tasks'
+                ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <ListTodo size={20} className={activeTab === 'Tasks' ? 'stroke-[2.4]' : 'stroke-[1.8]'} />
+            <span className="text-[11px] mt-1 font-display">Tasks</span>
           </button>
 
           {/* 4. AI (Center) */}
@@ -537,7 +590,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             data-tour-nav="Quiz Battle"
             onClick={() => onSelectTab('Quiz Battle')}
             aria-current={activeTab === 'Quiz Battle' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all active:scale-95 ${
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
               activeTab === 'Quiz Battle'
                 ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
                 : 'text-slate-500 hover:text-slate-800'
@@ -553,7 +606,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             data-tour-nav="Leaderboard"
             onClick={() => onSelectTab('Leaderboard')}
             aria-current={activeTab === 'Leaderboard' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all active:scale-95 ${
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
               activeTab === 'Leaderboard'
                 ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
                 : 'text-slate-500 hover:text-slate-800'
@@ -563,13 +616,28 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             <span className="text-[11px] mt-1 font-display">Leaderboard</span>
           </button>
 
+          <button
+            type="button"
+            data-tour-nav="Friends"
+            onClick={() => onSelectTab('Friends')}
+            aria-current={activeTab === 'Friends' ? 'page' : undefined}
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
+              activeTab === 'Friends'
+                ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <UserPlus size={20} className={activeTab === 'Friends' ? 'stroke-[2.4]' : 'stroke-[1.8]'} />
+            <span className="text-[11px] mt-1 font-display">Friends</span>
+          </button>
+
           {/* 7. Avatar Studio */}
           <button
             type="button"
             data-tour-nav="Avatar Studio"
             onClick={() => onSelectTab('Avatar Studio')}
             aria-current={activeTab === 'Avatar Studio' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center py-1 px-3 rounded-xl transition-all active:scale-95 ${
+            className={`flex flex-col items-center justify-center py-1 px-1.5 rounded-xl transition-all active:scale-95 ${
               activeTab === 'Avatar Studio'
                 ? 'text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/40'
                 : 'text-slate-500 hover:text-slate-800'
