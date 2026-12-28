@@ -23,7 +23,7 @@ test.describe('student AI generation', { session: 'ana', tags: ['student', 'live
     await screen.getByRole('button', 'Show answer').tap();
 
     const answer = screen.getByRole('button', 'Show question');
-    await expect(answer).toContainText(/Answer\s*\S.{3,}/s);
+    await expect(answer).toContainText(/^answer\s+\S.{3,}\s+tap to flip$/is);
     await expect(answer).not.toContainText(rawMarkup);
   });
 
