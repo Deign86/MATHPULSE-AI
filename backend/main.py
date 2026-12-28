@@ -10972,7 +10972,7 @@ Respond ONLY with a valid JSON array of question objects. No markdown, no explan
   {
     "questionType": "multiple_choice",
     "question": "...",
-    "correctAnswer": "...",
+    "correctAnswer": "B) ...",
     "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
     "bloomLevel": "apply",
     "difficulty": "medium",
@@ -10983,6 +10983,7 @@ Respond ONLY with a valid JSON array of question objects. No markdown, no explan
 ]
 
 Points by difficulty: easy=1, medium=3, hard=5.
+For multiple choice, "correctAnswer" must be one of the four options, copied word for word. Reasons go in "explanation".
 For non-multiple-choice questions, omit the "options" field or set to null.
 Return only the JSON array, with no markdown, notes or preamble.
 If you cannot comply with constraints, still return the closest valid JSON array only.
@@ -11145,6 +11146,21 @@ async def _regenerate_quiz_json_strict(
     return _parse_quiz_json(strict_text)
 
 
+def _matching_option(answer: str, options: List[str]) -> Optional[str]:
+    """The option an answer names: its text, give or take case, spacing and a final period, or its letter."""
+    def key(text: str) -> str:
+        return re.sub(r"\s+", "", text).rstrip(".,;:").casefold()
+
+    if answer in options:
+        return answer
+    for option in options:
+        if key(answer) == key(option):
+            return option
+    letter = re.fullmatch(r"(?:option\s+)?\(?([A-D])[).:]?", answer.strip(), re.IGNORECASE)
+    index = "ABCD".index(letter.group(1).upper()) if letter else len(options)
+    return options[index] if index < len(options) else None
+
+
 def _validate_quiz_questions(
     questions: List[Dict[str, Any]],
     distribution: List[Dict[str, str]],
@@ -11227,6 +11243,14 @@ def _validate_quiz_questions(
         if options:
             options = [to_plain_text(o, single_line=True, strip_option_label=True) for o in options]
         correct_answer = to_plain_text(q.get("correctAnswer", ""), single_line=True, strip_option_label=True)
+        if options:
+            matching_option = _matching_option(correct_answer, options)
+            if matching_option is None:
+                # Every choice would be marked wrong.
+                question_type = "identification"
+                options = None
+            else:
+                correct_answer = matching_option
         validated.append(QuizQuestion(
             questionType=question_type,
             question=clean_llm_text(q.get("question", "")),
@@ -11451,7 +11475,16 @@ Remember:
                     logger.warning("Strict quiz completion failed (attempt %s): %s", attempt + 1, strict_exc)
 
             if len(parsed_questions) == request.numQuestions:
-                break
+                unusable = [
+                    number
+                    for number, question in enumerate(parsed_questions, start=1)
+                    if isinstance(question, dict) and question.get("questionType") == "multiple_choice"
+                    and _validate_quiz_questions([question], [{}])[0].questionType != "multiple_choice"
+                ]
+                if not unusable or attempt == max_attempts - 1:
+                    break
+                logger.warning(f"Questions {unusable} lack options that include the answer (attempt {attempt + 1}). Retrying...")
+                continue
 
             # Otherwise retry with a stronger nudge
             if attempt < max_attempts - 1:

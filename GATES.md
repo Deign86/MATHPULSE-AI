@@ -27,4 +27,9 @@ Scope: a user can attach photos and documents to a tutor message, edit a message
   EXPECT: /Tests\s+\d+ passed \(\d+\)/
   EVIDENCE: needs the repository's API key, so the CI job "Live AI checks" is the evidence
 
+- [x] G6: The answer of a generated multiple choice question is always one of its options, and a quiz that breaks this is generated again
+  CHECK: cd backend && PYTHONPATH=$PWD python -m pytest -q tests/test_chat_context_regression.py tests/test_quiz_token_budget.py tests/test_api.py 2>&1 | tail -1
+  EXPECT: /passed/
+  EVIDENCE: 186 passed
+
 ABANDON: G5 cannot run before the commit: it needs the repository's Claude API key, which only CI holds. The pull request must not merge until its "Live AI checks" job passes.

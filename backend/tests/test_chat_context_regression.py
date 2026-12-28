@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import Request
@@ -269,6 +270,48 @@ class TestQuizOutputSanitized:
         assert q.correctAnswer == "2"
         assert q.explanation == "The slope is the coefficient."
         assert q.correctAnswer in q.options
+
+    @pytest.mark.parametrize(("answer", "expected"), [
+        ("Jordan has more", "Jordan has more"),
+        ("jordan has more.", "Jordan has more"),
+        ("B", "Jordan has more"),
+        ("(b)", "Jordan has more"),
+        ("Option C", "They are equal"),
+        ("B) Jordan has more", "Jordan has more"),
+    ])
+    def test_answer_is_always_one_of_the_options(self, answer: str, expected: str) -> None:
+        options = ["A) Alex has more", "B) Jordan has more", "C) They are equal", "D) It depends"]
+        raw = [{"question": "Who?", "questionType": "multiple_choice", "options": options, "correctAnswer": answer}]
+        [q] = main._validate_quiz_questions(raw, [{}])
+        assert q.questionType == "multiple_choice"
+        assert q.correctAnswer == expected
+        assert q.options is not None and expected in q.options
+
+    def test_answer_is_not_mistaken_for_a_similar_number(self) -> None:
+        raw = [{"question": "?", "questionType": "multiple_choice", "options": ["1.5", "-15", "15", "1,5"], "correctAnswer": "15."}]
+        assert main._validate_quiz_questions(raw, [{}])[0].correctAnswer == "15"
+
+    @pytest.mark.parametrize("answer", ["Jordan has $160.49 more", "", "E"])
+    def test_answer_outside_the_options_is_not_multiple_choice(self, answer: str) -> None:
+        raw = [{"question": "Who?", "questionType": "multiple_choice", "options": ["Alex", "Jordan"], "correctAnswer": answer}]
+        [q] = main._validate_quiz_questions(raw, [{}])
+        assert (q.questionType, q.options, q.correctAnswer) == ("identification", None, answer)
+
+    @pytest.mark.asyncio
+    async def test_quiz_is_generated_again_when_an_answer_is_not_an_option(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def reply(answer: str) -> str:
+            return json.dumps([{"question": "Who?", "questionType": "multiple_choice", "options": ["1", "2", "3", "4"], "correctAnswer": answer}])
+
+        replies = [reply("5"), reply("4")]
+
+        async def fake_chat(*_args: Any, **_kwargs: Any) -> str:
+            return replies.pop(0)
+
+        monkeypatch.setattr(main, "call_hf_chat_async", fake_chat)
+        request = main.QuizGenerationRequest(topics=["Linear"], gradeLevel="Grade 11", numQuestions=1, questionTypes=["multiple_choice"])
+        quiz = await main.generate_quiz(MagicMock(), request)
+        assert [q.correctAnswer for q in quiz.questions] == ["4"]
+        assert replies == []
 
     def test_quizforge_parser_strips_markup(self) -> None:
         from routes.quiz_generation_routes import _parse_quiz_response
