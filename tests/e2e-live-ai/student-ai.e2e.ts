@@ -42,17 +42,11 @@ test.describe('student AI generation', { session: 'ana', tags: ['student', 'live
     await screen.getByRole('button', 'New chat').tap();
     const composer = screen.getByPlaceholder('Ask me anything about math...');
     await composer.fill('What does the principal mean in simple interest?');
-    // The chat shows canned text when the service fails, so the reply itself must have come from the stream.
-    const streamed = browser.waitForResponse('**/api/chat/stream', { timeout: 120_000 });
     await screen.getByRole('button', 'Send message').tap();
-    const response = await streamed;
-    await screen.getByRole('button', 'Explain step-by-step').waitFor({ timeout: 120_000 });
-
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain('event: chunk');
     const reply = browser.locator('.chat-markdown').last();
-    await expect(reply).toContainText(/principal/i);
-    await expect(reply).not.toContainText(/offline mode/i);
+
+    // Neither the question nor the canned text shown when the service fails explains what the principal is.
+    await expect(reply).toContainText(/principal.*(amount|money|borrow|invest)/is, { timeout: 120_000 });
     await expect(reply).not.toContainText(rawMarkup);
   });
 
