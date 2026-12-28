@@ -270,6 +270,10 @@ jobs:
         # The startup lines name the last characters of the API key.
         run: grep -v 'key=' .e2e/logs/backend.log | tail -n 300
 
+      - name: Show the traces of failed and retried tests
+        if: ${{ !cancelled() }}
+        run: find .e2e/results -name trace.md -exec tail -n +1 {} +
+
       - name: Upload traces of failed and retried tests
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
