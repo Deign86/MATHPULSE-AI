@@ -46,6 +46,14 @@ describe('buildPastChats', () => {
     expect(digest).toContain('You: Equal payments.');
   });
 
+  it('remembers by name the files a message came with', () => {
+    const withPhoto = chat('a', 'Quiz review', 1, '', 'Your second step is wrong.');
+    withPhoto.messages[0].files = [{ id: 'photo-0001', name: 'quiz-3.jpg', type: 'image/jpeg', parts: 1 }];
+    const digest = recall([withPhoto], 'what was wrong in quiz-3?');
+    expect(digest).toContain('started with: [attached quiz-3.jpg]');
+    expect(digest).toContain('User: [attached quiz-3.jpg]\nYou: Your second step is wrong.');
+  });
+
   it('counts calendar days, not 24-hour periods', () => {
     const lateLastNight = chat('a', 'Limits', 0, 'What is a limit?', 'A value.');
     lateLastNight.updatedAt = new Date(2026, 11, 27, 23, 59);

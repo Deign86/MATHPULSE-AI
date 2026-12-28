@@ -72,11 +72,14 @@ const describeDay = (date: Date, now: Date): string => {
   return `${localDay(date)}, ${daysAgo} days ago`;
 };
 
+/** The message as text, with its files named: their contents are not carried into other chats. */
+const spoken = ({ text, files = [] }: Message): string => [text, ...files.map(({ name }) => `[attached ${name}]`)].filter(Boolean).join(' ');
+
 const toExchanges = (chat: RememberedChat, messages: Message[]): Exchange[] =>
   messages.flatMap((message, position) => {
     if (message.sender !== 'user') return [];
     const reply = messages[position + 1];
-    return [{ chat, position, question: message.text, answer: reply?.sender === 'ai' ? reply.text : '' }];
+    return [{ chat, position, question: spoken(message), answer: reply?.sender === 'ai' ? reply.text : '' }];
   });
 
 /** The exchanges sharing the most distinctive words with the message, best first. */
@@ -140,7 +143,8 @@ export function buildPastChats({ sessions, currentSessionId, message, now = new 
   const sections: [string, string[]][] = [
     ['Things the user said about themselves, newest first:', aboutUser.map((exchange) => `- ${clip(exchange.question, 240)} [${heading(exchange)}]`)],
     ['Recent chats, newest first:', past.slice(0, RECENT_CHATS_LISTED).map((chat) => {
-      const firstQuestion = chat.messages.find(({ sender }) => sender === 'user')?.text ?? '';
+      const first = chat.messages.find(({ sender }) => sender === 'user');
+      const firstQuestion = first ? spoken(first) : '';
       return `- "${clip(chat.title, 80)}" (${describeDay(chat.updatedAt, now)}), started with: ${clip(firstQuestion, 140)}`;
     })],
     ['Earlier exchanges related to the current message:', relevant.map(excerpt)],

@@ -84,6 +84,24 @@ test.describe('student AI generation', { session: 'ana', tags: ['student', 'live
     await expect(replies.last()).toContainText(/4271/, { timeout: 60_000 });
   });
 
+  test('the tutor reads a photo and a document, and still has them on the next message', async ({ app, screen, browser }) => {
+    await app.open('/chat');
+    await screen.getByRole('button', 'New chat').tap();
+    const replies = browser.locator('.chat-markdown');
+    await browser.locator('input[type="file"][accept*=".pdf"]').first().setInputFiles(['tests/e2e-live-ai/files/my-solution.jpg', 'tests/e2e-live-ai/files/worksheet.pdf']);
+    await screen.getByRole('button', 'Remove worksheet.pdf').waitFor();
+    await screen.getByPlaceholder(composer).fill('What equation did I start with in the photo, and which line has my first mistake?');
+    await screen.getByRole('button', 'Send message').tap();
+    await replies.nth(1).waitFor({ timeout: 120_000 });
+    await expect(replies.last()).toContainText(/3x\s*\+\s*7\s*=\s*22/, { timeout: 60_000 });
+    await screen.getByRole('button', 'Try again').waitFor({ timeout: 60_000 });
+
+    await screen.getByPlaceholder(composer).fill('How much does the fisher borrow in the worksheet?');
+    await screen.getByRole('button', 'Send message').tap();
+    await replies.nth(2).waitFor({ timeout: 120_000 });
+    await expect(replies.last()).toContainText(/48,?\s?250/, { timeout: 60_000 });
+  });
+
   test('a lesson is generated from the curriculum', { timeout: 420_000 }, async ({ app, screen, browser }) => {
     // Opening a lesson also writes the next one in the background, which would double the cost of this test.
     await browser.route('**/api/rag/lesson/prefetch', (route) => route.fulfill({ status: 202, json: { status: 'skipped' } }));

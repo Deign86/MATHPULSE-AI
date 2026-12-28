@@ -3,6 +3,8 @@ import { Bot, X, Send, Maximize2, Minus, RotateCcw, Square } from 'lucide-react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { useChatContext, Message } from '../contexts/ChatContext';
 import { useAuth } from '../contexts/AuthContext';
+import ChatUserMessage from './ChatUserMessage';
+import { AttachFilesButton, DraftFileList, useChatDraft } from './ChatDraft';
 import { subscribeToTutorNudges, consumeNudge, requestNudgeCheck, type TutorNudge } from '../services/tutorNudgeService';
 
 export function isObjectVal<T>(value: T): value is T & object {
@@ -30,14 +32,14 @@ function safeTimestamp(ts: string | number | Date | { toDate(): Date } | null | 
 }
 
 const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFullScreen }) => {
-  const { activeSessionId, setActiveSessionId, createNewSession, getActiveSession, sendMessage, stopReply, retryReply, isLoading, loadingSessionId } = useChatContext();
+  const { activeSessionId, setActiveSessionId, createNewSession, getActiveSession, sendMessage, stopReply, retryReply, editMessage, isLoading, loadingSessionId } = useChatContext();
   const { currentUser, userRole } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(() => {
     if (!hasWindow) return false;
     return window.localStorage.getItem('floating_ai_tutor_minimized') === '1';
   });
-  const [currentMessage, setCurrentMessage] = useState('');
+  const draft = useChatDraft();
   const [pendingNudge, setPendingNudge] = useState<TutorNudge | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const nudgeConsumedRef = useRef<string | null>(null);
@@ -137,10 +139,9 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
   }, [messages]);
 
   const handleSendMessage = async () => {
-    if (!currentMessage.trim() || !activeSessionId || isLoading) return;
-    const text = currentMessage.trim();
-    setCurrentMessage('');
-    await sendMessage(activeSessionId, text);
+    if (!draft.canSend || !activeSessionId || isLoading) return;
+    const outgoing = await draft.take();
+    if (outgoing) await sendMessage(activeSessionId, outgoing.text, outgoing.files);
   };
 
   const handleFullScreenClick = () => {
@@ -219,26 +220,24 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
               key={message.id}
               className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}
             >
-              <div
-                className={`max-w-[80%] rounded-2xl px-4 py-2.5 ${
-                  message.sender === 'user'
-                    ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs border border-slate-200/80 dark:border-slate-700'
-                }`}
-              >
-                {message.sender === 'user' ? (
-                  <p className="text-sm whitespace-pre-wrap">{message.text}</p>
-                ) : (
+              {message.sender === 'user' ? (
+                <div className="group relative max-w-[80%]">
+                  <ChatUserMessage
+                    message={message}
+                    time={safeTimestamp(message.timestamp)}
+                    canEdit={!isLoading && !draft.isUploading}
+                    onEdit={(text) => { if (activeSessionId) void editMessage(activeSessionId, message.id, text); }}
+                    className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 shadow-xs"
+                  />
+                </div>
+              ) : (
+                <div className="max-w-[80%] rounded-2xl px-4 py-2.5 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs border border-slate-200/80 dark:border-slate-700">
                   <Suspense fallback={<p className="text-sm whitespace-pre-wrap">{message.text}</p>}>
                     <ChatMarkdown>{message.text}</ChatMarkdown>
                   </Suspense>
-                )}
-                <p className={`text-[10px] mt-1 ${
-                  message.sender === 'user' ? 'text-purple-200' : 'text-slate-400'
-                }`}>
-                  {safeTimestamp(message.timestamp)}
-                </p>
-              </div>
+                  <p className="text-[10px] mt-1 text-slate-400">{safeTimestamp(message.timestamp)}</p>
+                </div>
+              )}
             </div>
           ))}
           
@@ -269,21 +268,24 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
 
         {/* Input Area - Fixed */}
         <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex-shrink-0">
-          <div className="flex gap-2 items-end">
+          <DraftFileList draft={draft} />
+          <div {...draft.dropTarget} className="flex gap-2 items-end">
+            <AttachFilesButton draft={draft} className="min-w-[44px] min-h-[44px] rounded-xl" />
             <textarea
               id="ai-tutor-input"
               name="ai-tutor-input"
               aria-label="Ask AI tutor a question"
               rows={1}
-              value={currentMessage}
-              onChange={(e) => setCurrentMessage(e.target.value)}
+              value={draft.text}
+              readOnly={draft.isUploading}
+              onChange={(e) => draft.setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
                 e.preventDefault();
                 handleSendMessage();
               }}
               placeholder="Ask me anything..."
-              className="flex-1 resize-none field-sizing-content max-h-32 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 min-h-[44px]"
+              className="flex-1 min-w-0 resize-none field-sizing-content max-h-32 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 min-h-[44px]"
             />
             {isReplying ? (
               <button
@@ -300,7 +302,7 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
                 aria-label="Send message"
                 onClick={handleSendMessage}
                 className="p-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed min-w-[44px] min-h-[44px] flex items-center justify-center shadow-xs"
-                disabled={!currentMessage.trim() || isLoading}
+                disabled={!draft.canSend || isLoading}
               >
                 <Send size={18} />
               </button>

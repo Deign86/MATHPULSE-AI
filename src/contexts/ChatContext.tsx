@@ -2,13 +2,17 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { useAuth } from './AuthContext.tsx';
 import { toChatPreviewText } from '../utils/chatPreview';
 import { formatAssistantResponseForStorage, formatAssistantResponseForStreaming, normalizeChatMarkdownForRender } from '../utils/chatMessageFormatting';
+import type { ChatFile } from '../types/models';
 import { buildPastChats } from '../utils/chatMemory';
 import { buildChatHintCacheKey, getHintCacheResponse, isHintPrompt, setHintCacheResponse } from '../utils/hintCache';
 
 
-export function generateTitleFromMessages(messages: Pick<Message, 'sender' | 'text'>[]): string {
-  const firstUserMessage = (messages.find(m => m.sender === 'user')?.text || '').trim();
-  if (!firstUserMessage) return 'New Chat';
+const UNTITLED = 'New Chat';
+
+export function generateTitleFromMessages(messages: Pick<Message, 'sender' | 'text' | 'files'>[]): string {
+  const firstMessage = messages.find(m => m.sender === 'user');
+  const firstUserMessage = (firstMessage?.text || firstMessage?.files?.[0]?.name || '').trim();
+  if (!firstUserMessage) return UNTITLED;
   const lower = firstUserMessage.toLowerCase();
 
   if (/\bquadratic\b/.test(lower) || lower.includes('ax² + bx + c')) return 'Quadratic Equations Help';
@@ -33,6 +37,7 @@ export interface Message {
   sender: 'user' | 'ai';
   text: string;
   timestamp: string;
+  files?: ChatFile[];
 }
 
 export interface ChatSession {
@@ -58,11 +63,14 @@ interface ChatContextType {
   setActiveSessionId: (id: string | null) => void;
   createNewSession: (firstMessage?: Message) => string;
   addMessageToSession: (sessionId: string, message: Message) => void;
-  sendMessage: (sessionId: string, userText: string) => Promise<void>;
+  /** The files must be stored already. */
+  sendMessage: (sessionId: string, userText: string, files?: ChatFile[]) => Promise<void>;
   /** Ends the reply being written and keeps what has arrived. */
   stopReply: () => void;
   /** Replaces the reply to the user's last message with a new one. */
   retryReply: (sessionId: string) => Promise<void>;
+  /** Rewrites a message the user sent and answers it anew. What came after it is removed. */
+  editMessage: (sessionId: string, messageId: string, text: string) => Promise<void>;
   updateSessionTitle: (sessionId: string, title: string) => void;
   deleteSession: (sessionId: string) => void;
   getActiveSession: () => ChatSession | null;
@@ -73,6 +81,7 @@ const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
 type ApiServiceModule = typeof import('../services/apiService.ts');
 type ChatServiceModule = typeof import('../services/chatService.ts');
+type ChatFileServiceModule = typeof import('../services/chatFileService.ts');
 
 let apiServiceModulePromise: Promise<ApiServiceModule> | null = null;
 let chatServiceModulePromise: Promise<ChatServiceModule> | null = null;
@@ -92,6 +101,19 @@ const loadChatService = (): Promise<ChatServiceModule> => {
 
   return chatServiceModulePromise;
 };
+
+const loadChatFileService = (): Promise<ChatFileServiceModule> => import('../services/chatFileService.ts');
+
+/** Removes the stored files of messages that no longer exist. */
+const deleteFilesOf = (messages: Message[]): void => {
+  const files = messages.flatMap(message => message.files ?? []);
+  if (files.length === 0) return;
+  loadChatFileService()
+    .then(({ deleteChatFile }) => Promise.all(files.map(deleteChatFile)))
+    .catch(err => console.error('Error deleting chat files:', err));
+};
+
+const previewOf = ({ text, files }: Message): string => toChatPreviewText(text) || (files?.[0]?.name ?? '');
 
 const HISTORY_LOAD_WAIT_MS = 5_000;
 
@@ -173,6 +195,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
               timestamp: m.timestamp instanceof Date
                 ? m.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                 : new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              files: m.files,
             }));
             return {
               id: s.id,
@@ -182,7 +205,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
                 : new Date(s.updatedAt).toLocaleDateString(),
               messageCount: messages.length,
               preview: messages.length > 0
-                ? (toChatPreviewText(messages[messages.length - 1].text) || 'No messages yet')
+                ? (previewOf(messages[messages.length - 1]) || 'No messages yet')
                 : 'No messages yet',
               topics: [],
               messages,
@@ -224,7 +247,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
 
     const newSession: ChatSession = {
       id: tempId,
-      title: firstMessage ? generateTitleFromMessages([firstMessage]) : 'New Chat',
+      title: firstMessage ? generateTitleFromMessages([firstMessage]) : UNTITLED,
       date: 'Just now',
       messageCount: firstMessage ? 1 : 0,
       preview: firstMessage
@@ -240,7 +263,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
 
     // Persist to Firebase in background, storing the promise so addMessageToSession can await it
     if (currentUser) {
-      const title = firstMessage ? generateTitleFromMessages([firstMessage]) : 'New Chat';
+      const title = firstMessage ? generateTitleFromMessages([firstMessage]) : UNTITLED;
       const firebasePromise = loadChatService()
         .then(async (chatService) => {
           const firebaseSession = await chatService.createChatSession(currentUser.uid, title, tempId);
@@ -286,9 +309,9 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
         date: 'Just now',
         messages: updatedMessages,
         messageCount: updatedMessages.length,
-        preview: toChatPreviewText(message.text) || session.preview,
+        preview: previewOf(message) || session.preview,
         updatedAt: new Date(),
-        title: updatedMessages.length === 2 ? generateTitleFromMessages(updatedMessages) : session.title,
+        title: session.title === UNTITLED ? generateTitleFromMessages(updatedMessages) : session.title,
       };
       return [updated, ...prev.filter(s => s.id !== sessionId)];
     });
@@ -311,25 +334,24 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
           message.sender === 'user' ? 'user' : 'assistant',
           message.text,
           message.id,
+          message.files,
         );
       })
       .catch(err => console.error('Error persisting message:', err));
     messageWritesRef.current.set(message.id, write);
 
-    // Update title in Firebase if this is the 2nd message
-    setSessions(prev => {
-      const session = prev.find(s => s.id === sessionId);
-      if (session && session.messages.length === 2) {
-        const newTitle = generateTitleFromMessages(session.messages);
-        resolveFirebaseId(sessionId)
-          .then(async (realId) => {
-            const chatService = await loadChatService();
-            await chatService.updateSessionTitle(realId, newTitle);
-          })
-          .catch(err => console.error('Error updating title:', err));
-      }
-      return prev;
-    });
+    // The first message names an untitled chat; a name the user chose is never replaced.
+    const stored = sessionsRef.current.find(s => s.id === sessionId);
+    const isUntitled = (stored?.title ?? UNTITLED) === UNTITLED;
+    const newTitle = generateTitleFromMessages([...(stored?.messages ?? []), message]);
+    if (isUntitled && newTitle !== UNTITLED) {
+      resolveFirebaseId(sessionId)
+        .then(async (realId) => {
+          const chatService = await loadChatService();
+          await chatService.updateSessionTitle(realId, newTitle);
+        })
+        .catch(err => console.error('Error updating title:', err));
+    }
   }, []);
 
   /** Shows, streams and stores the tutor's reply to a user message that is already in the chat. */
@@ -370,9 +392,13 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
       const history = (askedAt >= 0 ? priorMessages.slice(0, askedAt) : priorMessages).map(m => ({
         role: m.sender === 'user' ? 'user' as const : 'assistant' as const,
         content: m.text,
+        // Left out of the request when undefined.
+        files: m.files,
       }));
 
-      const hintCacheKey = isHintPrompt(question.text)
+      // The cache compares only text, and the same words can come with another photo.
+      const hasFiles = [question, ...priorMessages].some(m => m.files?.length);
+      const hintCacheKey = !hasFiles && isHintPrompt(question.text)
         ? buildChatHintCacheKey({ userId: currentUser?.uid || 'anonymous', prompt: question.text, history })
         : null;
       const cachedHint = hintCacheKey && !isRetry ? getHintCacheResponse(hintCacheKey) : null;
@@ -384,6 +410,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
       const options = {
         sessionId,
         pastChats: buildPastChats({ sessions: knownSessions, currentSessionId: sessionId, message: question.text }),
+        files: question.files,
         signal,
       };
       const { apiService } = await loadApiService();
@@ -427,30 +454,50 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
     }
   }, [addMessageToSession, currentUser]);
 
-  const sendMessage = useCallback(async (sessionId: string, userText: string) => {
+  const sendMessage = useCallback(async (sessionId: string, userText: string, files: ChatFile[] = []) => {
     const question: Message = { id: newId(), sender: 'user', text: userText.trim(), timestamp: timeNow() };
+    if (files.length > 0) question.files = files;
     addMessageToSession(sessionId, question);
     await requestReply(sessionId, question, false);
   }, [addMessageToSession, requestReply]);
 
-  const retryReply = useCallback(async (sessionId: string) => {
-    if (replyAbortRef.current) return;
+  /** Answers a message that is already in the chat again, dropping everything that came after it. */
+  const askAgain = useCallback(async (sessionId: string, question: Message) => {
     const messages = sessionsRef.current.find(s => s.id === sessionId)?.messages ?? [];
-    const askedAt = messages.map(m => m.sender).lastIndexOf('user');
-    if (askedAt < 0) return;
+    const askedAt = messages.findIndex(m => m.id === question.id);
+    const kept = [...messages.slice(0, askedAt), question];
+    const dropped = messages.slice(askedAt + 1);
 
-    setSessions(prev => prev.map(session => {
-      if (session.id !== sessionId) return session;
-      const kept = session.messages.slice(0, askedAt + 1);
-      return { ...session, messages: kept, messageCount: kept.length };
-    }));
-    for (const { id } of messages.slice(askedAt + 1)) {
+    setSessions(prev => prev.map(session => (session.id === sessionId
+      ? { ...session, messages: kept, messageCount: kept.length, preview: previewOf(question) }
+      : session)));
+    for (const { id } of dropped) {
       Promise.all([loadChatService(), messageWritesRef.current.get(id)])
         .then(([chatService]) => chatService.deleteMessage(id))
-        .catch(err => console.error('Error deleting replaced reply:', err));
+        .catch(err => console.error('Error deleting replaced message:', err));
     }
-    await requestReply(sessionId, messages[askedAt], true);
+    deleteFilesOf(dropped);
+    await requestReply(sessionId, question, true);
   }, [requestReply]);
+
+  const retryReply = useCallback(async (sessionId: string) => {
+    if (replyAbortRef.current) return;
+    const question = sessionsRef.current.find(s => s.id === sessionId)?.messages.filter(m => m.sender === 'user').at(-1);
+    if (question) await askAgain(sessionId, question);
+  }, [askAgain]);
+
+  const editMessage = useCallback(async (sessionId: string, messageId: string, text: string) => {
+    if (replyAbortRef.current) return;
+    const original = sessionsRef.current.find(s => s.id === sessionId)?.messages.find(m => m.id === messageId);
+    const content = text.trim();
+    if (!original || original.sender !== 'user' || (!content && !original.files?.length)) return;
+
+    const write = Promise.all([loadChatService(), messageWritesRef.current.get(messageId)])
+      .then(([chatService]) => chatService.updateMessageContent(messageId, content))
+      .catch(err => console.error('Error storing the edited message:', err));
+    messageWritesRef.current.set(messageId, write);
+    await askAgain(sessionId, { ...original, text: content });
+  }, [askAgain]);
 
   const updateSessionTitle = useCallback((sessionId: string, title: string) => {
     setSessions(prev =>
@@ -468,6 +515,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
   }, []);
 
   const deleteSession = useCallback((sessionId: string) => {
+    deleteFilesOf(sessionsRef.current.find(session => session.id === sessionId)?.messages ?? []);
     setSessions(prev => prev.filter(session => session.id !== sessionId));
     if (activeSessionId === sessionId) {
       setActiveSessionId(null);
@@ -506,6 +554,7 @@ export const ChatProvider: React.FC<ChatProviderProps> = ({ children }) => {
         sendMessage,
         stopReply,
         retryReply,
+        editMessage,
         updateSessionTitle,
         deleteSession,
         getActiveSession,
