@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as ChatContextModule from '../contexts/ChatContext';
 import { ChatProvider } from '../contexts/ChatContext';
 import AuthContext, { type AuthContextType } from '../contexts/AuthContext';
-import AIChatPage, { QUICK_PROMPTS } from './AIChatPage';
-import { getScopeBoundaryResponse } from '../utils/mathScope';
+import AIChatPage from './AIChatPage';
 
 afterEach(() => {
   cleanup();
@@ -18,10 +17,6 @@ describe('AIChatPage', () => {
   it('renders the tutoring conversation view', () => {
     render(<AuthContext.Provider value={authValue}><ChatProvider><AIChatPage /></ChatProvider></AuthContext.Provider>);
     expect(screen.getByRole('heading', { name: 'Meet L.O.L.I.' })).toBeInTheDocument();
-  });
-
-  it.each(QUICK_PROMPTS.map(({ label, prompt }) => [label, prompt]))('quick-prompt chip "%s" passes the math scope check', (_label, prompt) => {
-    expect(getScopeBoundaryResponse(prompt)).toBeNull();
   });
 
   it('deletes a conversation only after the student confirms', () => {
@@ -49,6 +44,8 @@ describe('AIChatPage', () => {
       createNewSession: vi.fn(() => 'chat-2'),
       addMessageToSession: vi.fn(),
       sendMessage: vi.fn(async () => undefined),
+      stopReply: vi.fn(),
+      retryReply: vi.fn(async () => undefined),
       updateSessionTitle: vi.fn(),
       deleteSession,
       getActiveSession: () => null,

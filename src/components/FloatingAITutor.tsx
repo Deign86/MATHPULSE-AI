@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState, useRef, useEffect } from 'react';
-import { Bot, X, Send, Maximize2, Minus } from 'lucide-react';
+import { Bot, X, Send, Maximize2, Minus, RotateCcw, Square } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { useChatContext, Message } from '../contexts/ChatContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -30,7 +30,7 @@ function safeTimestamp(ts: string | number | Date | { toDate(): Date } | null | 
 }
 
 const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFullScreen }) => {
-  const { activeSessionId, setActiveSessionId, createNewSession, getActiveSession, sendMessage, isLoading } = useChatContext();
+  const { activeSessionId, setActiveSessionId, createNewSession, getActiveSession, sendMessage, stopReply, retryReply, isLoading, loadingSessionId } = useChatContext();
   const { currentUser, userRole } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(() => {
@@ -126,6 +126,7 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
 
   const activeSession = getActiveSession();
   const messages = activeSession?.messages || [];
+  const isReplying = isLoading && loadingSessionId === activeSessionId;
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -241,7 +242,18 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
             </div>
           ))}
           
-          {isLoading && (
+          {!isLoading && activeSessionId && messages.some(({ sender }) => sender === 'user') && (
+            <button
+              type="button"
+              onClick={() => retryReply(activeSessionId)}
+              className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-purple-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <RotateCcw size={12} />
+              Try again
+            </button>
+          )}
+
+          {isReplying && messages.at(-1)?.sender === 'user' && (
             <div className="flex justify-start">
               <div className="bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs border border-slate-200/80 dark:border-slate-700 rounded-2xl px-4 py-2.5 max-w-[75%]">
                 <div className="flex gap-1" aria-hidden="true">
@@ -257,27 +269,42 @@ const FloatingAITutor: React.FC<FloatingAITutorProps> = ({ constraintsRef, onFul
 
         {/* Input Area - Fixed */}
         <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex-shrink-0">
-          <div className="flex gap-2">
-            <input
+          <div className="flex gap-2 items-end">
+            <textarea
               id="ai-tutor-input"
               name="ai-tutor-input"
               aria-label="Ask AI tutor a question"
-              type="text"
+              rows={1}
               value={currentMessage}
               onChange={(e) => setCurrentMessage(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                handleSendMessage();
+              }}
               placeholder="Ask me anything..."
-              className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 min-h-[44px]"
+              className="flex-1 resize-none field-sizing-content max-h-32 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 min-h-[44px]"
             />
-            <button
-              type="button"
-              aria-label="Send message"
-              onClick={handleSendMessage}
-              className="p-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed min-w-[44px] min-h-[44px] flex items-center justify-center shadow-xs"
-              disabled={!currentMessage.trim() || isLoading}
-            >
-              <Send size={18} />
-            </button>
+            {isReplying ? (
+              <button
+                type="button"
+                aria-label="Stop reply"
+                onClick={stopReply}
+                className="p-2.5 bg-slate-900 hover:bg-slate-700 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 rounded-xl transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center shadow-xs"
+              >
+                <Square size={14} fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label="Send message"
+                onClick={handleSendMessage}
+                className="p-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed min-w-[44px] min-h-[44px] flex items-center justify-center shadow-xs"
+                disabled={!currentMessage.trim() || isLoading}
+              >
+                <Send size={18} />
+              </button>
+            )}
           </div>
         </div>
       </motion.div>

@@ -2,12 +2,11 @@ import {
   collection,
   doc,
   setDoc,
+  deleteDoc,
   getDoc,
   getDocs,
   query,
   where,
-  orderBy,
-  limit,
   updateDoc,
   serverTimestamp,
   type FieldValue,
@@ -43,10 +42,12 @@ interface ChatMessagePayload {  id: string;
 // Create chat session
 export const createChatSession = async (
   userId: string,
-  title: string = 'New Conversation'
+  title: string = 'New Conversation',
+  /** The id the app already shows the chat under, so the stored chat is recognised as the same one. */
+  id: string = doc(collection(db, 'chatSessions')).id,
 ): Promise<ChatSession> => {
   try {
-    const sessionRef = doc(collection(db, 'chatSessions'));
+    const sessionRef = doc(db, 'chatSessions', id);
     const session: ChatSession = {
       id: sessionRef.id,
       userId,
@@ -76,8 +77,7 @@ export const getUserChatSessions = async (userId: string): Promise<ChatSession[]
     const sessionsQuery = query(
       collection(db, 'chatSessions'),
       where('userId', '==', userId),
-      where('isActive', '==', true),
-      orderBy('updatedAt', 'desc')
+      where('isActive', '==', true)
     );
 
     const snapshot = await getDocs(sessionsQuery);
@@ -89,7 +89,8 @@ export const getUserChatSessions = async (userId: string): Promise<ChatSession[]
         createdAt: toDateSafe(data.createdAt),
         updatedAt: toDateSafe(data.updatedAt),
       } as ChatSession;
-    });
+    // Sorted here because an orderBy needs a composite index deployed first, and without it the history fails to load.
+    }).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   } catch (error) {
     console.error('Error getting chat sessions:', error);
     throw new ChatLoadError('Unable to load chat history. Check your connection and retry.', error);
@@ -123,6 +124,8 @@ export const addMessageToSession = async (
   sessionId: string,
   role: 'user' | 'assistant' | 'system',
   content: string,
+  /** The id the app already shows the message under, so it can be found again. */
+  id: string = doc(collection(db, 'chatMessages')).id,
   context?: {
     subjectId?: string;
     moduleId?: string;
@@ -130,7 +133,7 @@ export const addMessageToSession = async (
   }
 ): Promise<ChatMessage> => {
   try {
-    const messageRef = doc(collection(db, 'chatMessages'));
+    const messageRef = doc(db, 'chatMessages', id);
     const message: ChatMessage = {
       id: messageRef.id,
       userId: '', // Will be set from session
@@ -182,8 +185,7 @@ export const getSessionMessages = async (sessionId: string, userId: string): Pro
     const messagesQuery = query(
       collection(db, 'chatMessages'),
       where('sessionId', '==', sessionId),
-      where('userId', '==', userId),  // Filter by userId for security rules
-      orderBy('timestamp', 'asc')
+      where('userId', '==', userId)  // Filter by userId for security rules
     );
 
     const snapshot = await getDocs(messagesQuery);
@@ -194,11 +196,15 @@ export const getSessionMessages = async (sessionId: string, userId: string): Pro
         ...data,
         timestamp: toDateSafe(data.timestamp),
       } as ChatMessage;
-    });
+    }).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
   } catch (error) {
     console.error('Error getting session messages:', error);
     throw new ChatLoadError('Unable to load conversation messages. Check your connection and retry.', error);
   }
+};
+
+export const deleteMessage = async (messageId: string): Promise<void> => {
+  await deleteDoc(doc(db, 'chatMessages', messageId));
 };
 
 // Update session title

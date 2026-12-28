@@ -234,7 +234,6 @@ async def test_weakness_detection_with_jev_score(monkeypatch: pytest.MonkeyPatch
 async def test_chat_direct_answer_socratic_short_circuit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(main, "HAS_MEMORY_SERVICE", False)
     monkeypatch.setattr(main, "HAS_FIREBASE_ADMIN", False)
     monkeypatch.setattr(main, "retrieve_curriculum_context", lambda **_: [])
 

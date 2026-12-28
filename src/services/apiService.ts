@@ -92,7 +92,7 @@ export interface ChatRequest {
   history: { role: 'user' | 'assistant'; content: string }[];
   userId?: string;
   sessionId?: string;
-  crossSessionMemory?: string;
+  pastChats?: string;
   verify?: boolean;
   expectedEndMarker?: string;
   completionMode?: 'auto' | 'marker' | 'none';
@@ -102,7 +102,9 @@ export interface ChatRequest {
 
 export interface ChatCompletionOptions {
   sessionId?: string;
-  crossSessionMemory?: string;
+  /** Ends the streamed reply early. */
+  signal?: AbortSignal;
+  pastChats?: string;
   expectedEndMarker?: string;
   completionMode?: 'auto' | 'marker' | 'none';
   continuationMaxRounds?: number;
@@ -1633,7 +1635,7 @@ export const apiService = {
       moduleContext: options?.moduleContext,
     };
     if (options?.sessionId) requestPayload.sessionId = options.sessionId;
-    if (options?.crossSessionMemory) requestPayload.crossSessionMemory = options.crossSessionMemory;
+    if (options?.pastChats) requestPayload.pastChats = options.pastChats;
     if (options?.expectedEndMarker) requestPayload.expectedEndMarker = options.expectedEndMarker;
     if (options?.completionMode) requestPayload.completionMode = options.completionMode;
     if (isNumber(options?.continuationMaxRounds)) {
@@ -1669,6 +1671,8 @@ export const apiService = {
       };
 
       totalTimer = setTimeout(() => abortStream('total'), CHAT_STREAM_TOTAL_TIMEOUT_MS);
+      const stopStream = () => streamController.abort();
+      options?.signal?.addEventListener('abort', stopStream);
 
       const headers = await buildRequestHeaders('/api/chat/stream', 'POST', {
         headers: { 'Content-Type': 'application/json' },
@@ -1790,6 +1794,7 @@ export const apiService = {
 
         throw new Error('Stream closed before end event.');
       } catch (err) {
+        if (options?.signal?.aborted) throw err;
         if (streamAbortReason === 'idle') {
           throw new ApiTimeoutError('/api/chat/stream', CHAT_STREAM_IDLE_TIMEOUT_MS);
         }
@@ -1802,6 +1807,7 @@ export const apiService = {
         throw err;
       } finally {
         clearStreamTimers();
+        options?.signal?.removeEventListener('abort', stopStream);
         if (reader) {
           try {
             await reader.cancel();

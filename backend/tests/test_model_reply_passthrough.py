@@ -67,7 +67,6 @@ def test_call_hf_chat_returns_the_reply_unchanged(monkeypatch: pytest.MonkeyPatc
 
 @pytest.mark.asyncio
 async def test_a_first_turn_chat_reply_reaches_the_student_whole(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "HAS_MEMORY_SERVICE", False)
     monkeypatch.setattr(main, "HAS_FIREBASE_ADMIN", False)
     monkeypatch.setattr(main, "retrieve_curriculum_context", lambda **_: [])
     monkeypatch.setattr(main, "retrieve_chat_context", lambda _message: "")

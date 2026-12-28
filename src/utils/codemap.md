@@ -4,7 +4,7 @@
 Small reusable pure helpers and browser-side utilities shared across frontend domains.
 
 ## Design
-Representative exports: `computeRisk`, `classifyWRI`, and `riskStatusToOverallRisk` (`riskEngine.ts`); `isMathRelatedQuery` and `getScopeBoundaryResponse` (`mathScope.ts`); `cacheKeys`/`stableHash`, `toChatPreviewText`, `selectDisplayXP`, `validateAdminCreateUserForm`, and `getDefaultAvatar`.
+Representative exports: `computeRisk`, `classifyWRI`, and `riskStatusToOverallRisk` (`riskEngine.ts`); `buildPastChats` (`chatMemory.ts`); `cacheKeys`/`stableHash`, `toChatPreviewText`, `selectDisplayXP`, `validateAdminCreateUserForm`, and `getDefaultAvatar`.
 
 ## Flow
 Callers pass validated domain values to helpers and consume deterministic results; storage-oriented helpers such as `hintCache.ts` encapsulate browser persistence and expiry.
