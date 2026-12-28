@@ -21,7 +21,6 @@ DEADLOCK_GUARD_SECONDS = 2
 
 @pytest.fixture(autouse=True)
 def isolate_chat_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "HAS_MEMORY_SERVICE", False)
     monkeypatch.setattr(main, "HAS_FIREBASE_ADMIN", False)
     monkeypatch.setattr(main, "retrieve_curriculum_context", lambda **_: [])
 

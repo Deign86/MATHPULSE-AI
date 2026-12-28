@@ -2,10 +2,10 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
   Send, Search, Plus, Trash2, ChevronLeft, Sparkles,
   Brain, Calculator, BookOpen, FlaskConical, Copy, Check,
-  MessageSquare, Clock, Hash, Zap
+  MessageSquare, Clock, Hash, Zap, RotateCcw, Square
 } from 'lucide-react';
 import { Button } from './ui/button';
-import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
 import { useChatContext } from '../contexts/ChatContext';
 import { useAuth } from '../contexts/AuthContext';
 import { motion, AnimatePresence } from 'motion/react';
@@ -56,6 +56,8 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
     setActiveSessionId,
     createNewSession,
     sendMessage,
+    stopReply,
+    retryReply,
     deleteSession,
     getActiveSession,
     sessionsLoaded,
@@ -71,17 +73,15 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const shouldAutoScrollRef = useRef(true);
   const sendLockRef = useRef(false);
 
   const activeSession = getActiveSession();
   const messages = activeSession?.messages || [];
-  const hasStreamingPlaceholder = messages.some(
-    message => message.sender === 'ai' && message.id.startsWith('stream-')
-  );
-  const showTypingIndicator =
-    isLoading && activeSessionId === loadingSessionId && !hasStreamingPlaceholder;
+  const isReplying = isLoading && activeSessionId === loadingSessionId;
+  const showTypingIndicator = isReplying && messages.at(-1)?.sender === 'user';
+  const canRetry = !isLoading && messages.some(({ sender }) => sender === 'user');
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     const container = messagesContainerRef.current;
@@ -435,6 +435,16 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
                 ))}
               </AnimatePresence>
 
+              {canRetry && activeSessionId && (
+                <button
+                  onClick={() => retryReply(activeSessionId)}
+                  className="ml-9 inline-flex items-center gap-1.5 px-2 py-1.5 pointer-coarse:py-3 rounded-lg text-xs font-medium text-[#71717a] hover:text-[#9956DE] hover:bg-[#f4f4f5] transition-colors"
+                >
+                  <RotateCcw size={12} />
+                  Try again
+                </button>
+              )}
+
               {showTypingIndicator && (
                 <motion.div
                   initial={{ opacity: 0, y: 8 }}
@@ -479,27 +489,41 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
               data-tour="chat-input"
               style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
             >
-              <div className="flex gap-2 items-center bg-[#fafafa] border border-[#e4e4e7] rounded-2xl px-3 py-1.5 transition-all focus-within:border-[#9956DE]/40">
-                <Input
+              <div className="flex gap-2 items-end bg-[#fafafa] border border-[#e4e4e7] rounded-2xl px-3 py-1.5 transition-all focus-within:border-[#9956DE]/40">
+                <Textarea
                   ref={inputRef}
-                  type="text"
+                  rows={1}
                   value={currentMessage}
                   onChange={(e) => setCurrentMessage(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    handleSendMessage();
+                  }}
                   placeholder="Ask me anything about math..."
-                  className="flex-1 border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-sm text-[#0a1628] placeholder-[#a1a1aa] py-1.5 px-0"
+                  className="flex-1 min-h-9 max-h-40 border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 text-sm text-[#0a1628] placeholder-[#a1a1aa] py-2 px-0"
                 />
-                <Button
-                  onClick={() => handleSendMessage()}
-                  disabled={!currentMessage.trim() || isLoading || isSendingMessage}
-                  aria-label="Send message"
-                  className="w-9 h-9 rounded-xl text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-md hover:shadow-lg flex-shrink-0 p-0 border-0"
-                  style={{ background: 'linear-gradient(135deg, #9956DE, #7274ED)' }}
-                >
-                  <Send size={16} />
-                </Button>
+                {isReplying ? (
+                  <Button
+                    onClick={stopReply}
+                    aria-label="Stop reply"
+                    className="w-9 h-9 rounded-xl bg-[#0a1628] hover:bg-[#0a1628]/85 text-white flex-shrink-0 p-0 border-0"
+                  >
+                    <Square size={13} fill="currentColor" />
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={() => handleSendMessage()}
+                    disabled={!currentMessage.trim() || isLoading || isSendingMessage}
+                    aria-label="Send message"
+                    className="w-9 h-9 rounded-xl text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-md hover:shadow-lg flex-shrink-0 p-0 border-0"
+                    style={{ background: 'linear-gradient(135deg, #9956DE, #7274ED)' }}
+                  >
+                    <Send size={16} />
+                  </Button>
+                )}
               </div>
-              <p className="text-center text-[9px] text-[#a1a1aa] mt-1 pb-1">Press Enter to send · L.O.L.I. may make mistakes</p>
+              <p className="text-center text-[9px] text-[#a1a1aa] mt-1 pb-1">Enter to send, Shift+Enter for a new line · L.O.L.I. may make mistakes</p>
             </div>
           </>
         ) : (

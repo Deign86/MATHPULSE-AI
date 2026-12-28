@@ -263,38 +263,40 @@ class TestChatEndpoint:
         assert response.status_code == 200
         assert "4" in response.json()["response"]
 
-    @patch("main.call_hf_chat")
-    def test_chat_non_math_returns_refusal_and_skips_inference(self, mock_chat):
-        response = client.post("/api/chat", json={
-            "message": "Who is Elon Musk?",
-            "history": [],
-        })
+    @pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
+    @pytest.mark.parametrize("message", [
+        "hello",
+        "thanks",
+        "go!",
+        "ok",
+        "di ko gets",
+        "Can you help me?",
+        "What did we talk about yesterday?",
+        "Remember that my exam is on Friday",
+        "I'm nervous about tomorrow",
+        "Who is Elon Musk?",
+        "Write my English essay",
+    ])
+    def test_every_message_reaches_the_tutor(self, path, message):
+        """The tutor judges scope from the whole conversation; no keyword list answers in its place."""
+        with (
+            patch("main.call_hf_chat", return_value="From the tutor.") as mock_chat,
+            patch("main.call_hf_chat_stream", return_value=iter(["From the tutor."])) as mock_stream,
+        ):
+            response = client.post(path, json={"message": message, "history": []})
 
         assert response.status_code == 200
-        assert response.json()["response"] in main_module._NON_MATH_REDIRECT_RESPONSES
+        assert "From the tutor." in response.text
+        [model_call] = mock_chat.call_args_list + mock_stream.call_args_list
+        assert model_call.args[0][-1] == {"role": "user", "content": message}
+
+    @pytest.mark.parametrize("path", ["/api/chat", "/api/chat/stream"])
+    @pytest.mark.parametrize("message", ["", "   ", "\n"])
+    def test_blank_message_is_rejected(self, path, message):
+        with patch("main.call_hf_chat") as mock_chat, patch("main.call_hf_chat_stream") as mock_stream:
+            assert client.post(path, json={"message": message, "history": []}).status_code == 422
         mock_chat.assert_not_called()
-
-    @patch("main.call_hf_chat")
-    def test_chat_greeting_returns_friendly_response_and_skips_inference(self, mock_chat):
-        response = client.post("/api/chat", json={
-            "message": "hello",
-            "history": [],
-        })
-
-        assert response.status_code == 200
-        assert response.json()["response"] in main_module._GREETING_RESPONSES
-        mock_chat.assert_not_called()
-
-    @patch("main.call_hf_chat")
-    def test_chat_thanks_returns_friendly_response_and_skips_inference(self, mock_chat):
-        response = client.post("/api/chat", json={
-            "message": "thanks",
-            "history": [],
-        })
-
-        assert response.status_code == 200
-        assert response.json()["response"] in main_module._THANKS_RESPONSES
-        mock_chat.assert_not_called()
+        mock_stream.assert_not_called()
 
     @patch("main.call_hf_chat_async", new_callable=AsyncMock)
     def test_chat_allows_contextual_followup_token_and_calls_inference(self, mock_chat_async):
@@ -324,45 +326,6 @@ class TestChatEndpoint:
         assert response.status_code == 200
         assert response.json()["response"] == "Continuing: subtract 3 from both sides first."
         mock_chat_async.assert_called_once()
-
-    @patch("main.call_hf_chat_async", new_callable=AsyncMock)
-    def test_chat_followup_token_without_context_requests_clarification(self, mock_chat_async):
-        response = client.post("/api/chat", json={
-            "message": "go",
-            "history": [],
-        })
-
-        assert response.status_code == 200
-        assert response.json()["response"] == main_module._CONTINUATION_CONTEXT_CLARIFY_RESPONSE
-        mock_chat_async.assert_not_called()
-
-    @patch("main.call_hf_chat_async", new_callable=AsyncMock)
-    def test_chat_punctuated_followup_token_without_context_requests_clarification(self, mock_chat_async):
-        response = client.post("/api/chat", json={
-            "message": "go!",
-            "history": [],
-        })
-
-        assert response.status_code == 200
-        assert response.json()["response"] == main_module._CONTINUATION_CONTEXT_CLARIFY_RESPONSE
-        mock_chat_async.assert_not_called()
-
-    @patch("main.call_hf_chat_async", new_callable=AsyncMock)
-    def test_chat_followup_token_after_refused_request_remains_blocked(self, mock_chat_async):
-        response = client.post("/api/chat", json={
-            "message": "continue",
-            "history": [
-                {"role": "user", "content": "Who is Elon Musk?"},
-                {
-                    "role": "assistant",
-                    "content": main_module._NON_MATH_REDIRECT_RESPONSES[0],
-                },
-            ],
-        })
-
-        assert response.status_code == 200
-        assert response.json()["response"] in main_module._NON_MATH_REDIRECT_RESPONSES
-        mock_chat_async.assert_not_called()
 
     @patch("main.call_hf_chat")
     def test_chat_with_history(self, mock_chat):
@@ -505,20 +468,6 @@ class TestChatEndpoint:
         assert "event: end" in content
         assert mock_stream_async.call_count == 2
 
-    @patch("main.call_hf_chat_stream")
-    def test_chat_stream_non_math_returns_refusal_and_skips_inference(self, mock_stream):
-        with client.stream("POST", "/api/chat/stream", json={
-            "message": "Who is Elon Musk?",
-            "history": [],
-        }) as response:
-            assert response.status_code == 200
-            content = "".join(response.iter_text())
-
-        assert "event: chunk" in content
-        assert any(candidate in content for candidate in main_module._NON_MATH_REDIRECT_RESPONSES)
-        assert "event: end" in content
-        mock_stream.assert_not_called()
-
     @patch("main.call_hf_chat_stream_async")
     def test_chat_stream_allows_contextual_followup_token_and_calls_inference(self, mock_stream_async):
         async def _stream(*args, **kwargs):
@@ -559,38 +508,6 @@ class TestChatEndpoint:
         assert "Continuing the same solution from the previous step." in content
         assert "event: end" in content
         mock_stream_async.assert_called_once()
-
-    @patch("main.call_hf_chat_stream_async")
-    def test_chat_stream_followup_token_without_context_requests_clarification(self, mock_stream_async):
-        with client.stream("POST", "/api/chat/stream", json={
-            "message": "go",
-            "history": [],
-        }) as response:
-            assert response.status_code == 200
-            content = "".join(response.iter_text())
-
-        assert main_module._CONTINUATION_CONTEXT_CLARIFY_RESPONSE in content
-        assert "event: end" in content
-        mock_stream_async.assert_not_called()
-
-    @patch("main.call_hf_chat_stream_async")
-    def test_chat_stream_followup_token_after_refused_request_remains_blocked(self, mock_stream_async):
-        with client.stream("POST", "/api/chat/stream", json={
-            "message": "continue",
-            "history": [
-                {"role": "user", "content": "Who is Elon Musk?"},
-                {
-                    "role": "assistant",
-                    "content": main_module._NON_MATH_REDIRECT_RESPONSES[1],
-                },
-            ],
-        }) as response:
-            assert response.status_code == 200
-            content = "".join(response.iter_text())
-
-        assert any(candidate in content for candidate in main_module._NON_MATH_REDIRECT_RESPONSES)
-        assert "event: end" in content
-        mock_stream_async.assert_not_called()
 
 
 class TestChatTransport:

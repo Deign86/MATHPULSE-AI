@@ -1,8 +1,8 @@
 """Regression coverage for the chat context pipeline and sanitized model output.
 
 Guards the behaviours introduced with scoped RAG:
-* both chat endpoints share one system-prompt builder, so streaming gets
-  curriculum grounding and cross-session memory is kept alongside working memory;
+* both chat endpoints share one system-prompt builder, so each gets the signed-in
+  user's profile, their past chats, the open lesson and curriculum grounding;
 * the posted transcript is budgeted (turn count + chars) instead of forwarded whole;
 * small-talk turns never hit the vector store;
 * model prose returned to the client is cleaned (think tags, fences, TeX delimiters).
@@ -13,6 +13,7 @@ import json
 from typing import Any
 
 import pytest
+from fastapi import Request
 
 import main
 
@@ -57,45 +58,61 @@ class TestHistoryBudget:
 
 class TestSystemPromptLayers:
     @pytest.mark.asyncio
-    async def test_memory_cross_session_and_rag_all_present(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        async def fake_memory(**kwargs: Any) -> str:
-            assert kwargs["include_recent_turns"] is False
-            return "MEMORY CONTEXT — profile"
-
-        monkeypatch.setattr(main, "collect_memory_context", fake_memory)
+    async def test_past_chats_lesson_and_rag_all_present(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "RELEVANT CURRICULUM REFERENCE: slope")
-
-        req = main.ChatRequest(
+        prompt = await main._chat_system_prompt(main.ChatRequest(
             message="How do I find the slope?",
             history=_history(2),
-            userId="u1",
-            sessionId="s1",
-            crossSessionMemory="Conversation: earlier chat about functions",
-        )
-        prompt = await main._chat_system_prompt(req, include_recent_turns=not req.history)
+            pastChats="earlier chat about functions",
+            moduleContext={"title": "Linear functions", "summary": "Step 2: slope", "keyPoints": ["ignored"]},
+        ))
 
-        assert prompt.index("MEMORY CONTEXT") < prompt.index("PRIOR CONVERSATIONS") < prompt.index("RELEVANT CURRICULUM") < prompt.index(main.MATH_TUTOR_SYSTEM_PROMPT[:40])
-        assert "earlier chat about functions" in prompt
+        layers = ["earlier chat about functions", "Step 2: slope", "RELEVANT CURRICULUM", main.MATH_TUTOR_SYSTEM_PROMPT]
+        positions = [prompt.index(layer) for layer in layers]
+        assert positions == sorted(positions)
+
+    @pytest.mark.asyncio
+    async def test_installed_apps_from_before_past_chats_are_still_remembered(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "")
+        prompt = await main._chat_system_prompt(
+            main.ChatRequest(message="hi", userId="u1", sessionId="s1", crossSessionMemory="Conversation: limits")
+        )
+        assert "<past_chats>\nConversation: limits\n</past_chats>" in prompt
+
+    @pytest.mark.asyncio
+    async def test_long_lesson_is_clipped_not_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "")
+        prompt = await main._chat_system_prompt(
+            main.ChatRequest(message="explain this", moduleContext={"title": "T", "summary": "z" * 9000})
+        )
+        assert "z" * 4000 in prompt and "z" * 4001 not in prompt
+
+    @pytest.mark.asyncio
+    async def test_tutor_knows_what_it_opened_the_chat_with(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Claude's turns must start with the user, so the opening is only seen through the system prompt."""
+        monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "")
+        history = [main.ChatMessage(role="assistant", content="Want to practice annuities?")]
+        assert "Want to practice annuities?" in await main._chat_system_prompt(main.ChatRequest(message="yes", history=history))
+        later = [main.ChatMessage(role="user", content="hi"), *history]
+        assert "Want to practice annuities?" not in await main._chat_system_prompt(main.ChatRequest(message="yes", history=later))
 
     @pytest.mark.asyncio
     async def test_rag_failure_is_non_fatal(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def boom(_m: str) -> str:
             raise RuntimeError("chroma down")
 
-        monkeypatch.setattr(main, "collect_memory_context", None)
         monkeypatch.setattr(main, "retrieve_chat_context", boom)
-        prompt = await main._chat_system_prompt(main.ChatRequest(message="What is a function?"), include_recent_turns=True)
+        prompt = await main._chat_system_prompt(main.ChatRequest(message="What is a function?"))
         assert prompt == main.MATH_TUTOR_SYSTEM_PROMPT
 
     @pytest.mark.asyncio
     async def test_small_talk_never_queries_store(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls: list[str] = []
-        monkeypatch.setattr(main, "collect_memory_context", None)
         monkeypatch.setattr(
             "rag.curriculum_rag.retrieve_curriculum_context",
             lambda **kw: calls.append(kw["query"]) or [],
         )
-        await main._chat_system_prompt(main.ChatRequest(message="thanks!"), include_recent_turns=True)
+        await main._chat_system_prompt(main.ChatRequest(message="thanks!"))
         assert calls == []
 
 
@@ -108,7 +125,6 @@ class TestChatEndpoints:
             observed.extend(messages)
             return "<think>plan</think>\nThe slope is \\(m = 2\\)."
 
-        monkeypatch.setattr(main, "HAS_MEMORY_SERVICE", False)
         monkeypatch.setattr(main, "CHAT_HISTORY_MAX_TURNS", 3)
         monkeypatch.setattr(main, "call_hf_chat_async", llm)
         monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "RELEVANT CURRICULUM REFERENCE: slope")
@@ -130,7 +146,6 @@ class TestChatEndpoints:
             yield "The slope "
             yield "is 2."
 
-        monkeypatch.setattr(main, "HAS_MEMORY_SERVICE", False)
         monkeypatch.setattr(main, "CHAT_HISTORY_MAX_TURNS", 2)
         monkeypatch.setattr(main, "call_hf_chat_stream_async", llm_stream)
         monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "RELEVANT CURRICULUM REFERENCE: slope")
@@ -145,18 +160,96 @@ class TestChatEndpoints:
         assert "RELEVANT CURRICULUM REFERENCE" in observed[0]["content"]
         assert len(observed) == 4  # system + 2 turns + current
 
+
+class _Doc:
+    def __init__(self, fields: dict[str, Any] | None) -> None:
+        self.exists = fields is not None
+        self._fields = fields
+
+    def to_dict(self) -> dict[str, Any] | None:
+        return self._fields
+
+
+class _Firestore:
+    """Documents by path, behind the firebase_admin.firestore calls the profile lookup makes."""
+
+    def __init__(self, documents: dict[str, dict[str, Any]], path: str = "") -> None:
+        self._documents = documents
+        self._path = path
+
+    def client(self) -> "_Firestore":
+        return self
+
+    def collection(self, name: str) -> "_Firestore":
+        return _Firestore(self._documents, f"{self._path}/{name}".lstrip("/"))
+
+    document = collection
+
+    def get(self) -> _Doc:
+        return _Doc(self._documents.get(self._path))
+
+
+class TestUserProfile:
+    DOCUMENTS = {
+        "users/ana": {"name": "Ana Reyes", "grade": "Grade 11", "latestDiagnosticTestId": "d1"},
+        "diagnosticResults/ana/attempts/d1": {
+            "strand": "STEM", "riskProfile": {"weak_domains": ["Annuities"], "overall_risk": "high"},
+        },
+        "users/ben": {"name": "Ben Cruz"},
+    }
+
+    @staticmethod
+    def _signed_in(uid: str) -> Request:
+        request = Request({"type": "http", "headers": [], "state": {}})
+        request.state.user = main.AuthenticatedUser(uid=uid, email=None, name=None, role="student", claims={})
+        return request
+
+    @pytest.fixture(autouse=True)
+    def documents(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(main, "HAS_FIREBASE_ADMIN", True)
+        monkeypatch.setattr(main, "firebase_firestore", _Firestore(self.DOCUMENTS))
+        monkeypatch.setattr(main, "retrieve_chat_context", lambda _m: "")
+
+    async def _system_prompt(self, monkeypatch: pytest.MonkeyPatch, endpoint: str, request: main.ChatRequest, http_request: Request | None) -> str:
+        sent: list[dict[str, str]] = []
+
+        async def llm(messages: list[dict[str, str]], **_k: Any) -> str:
+            sent.extend(messages)
+            return "Hi!"
+
+        async def llm_stream(messages: list[dict[str, str]], **_k: Any):
+            sent.extend(messages)
+            yield "Hi!"
+
+        monkeypatch.setattr(main, "call_hf_chat_async", llm)
+        monkeypatch.setattr(main, "call_hf_chat_stream_async", llm_stream)
+        if endpoint == "stream":
+            response = await main.chat_tutor_stream(request, http_request)
+            async for _chunk in response.body_iterator:
+                pass
+        else:
+            await main.chat_tutor(request, http_request)
+        return sent[0]["content"]
+
     @pytest.mark.asyncio
-    async def test_stream_scope_boundary_skips_context_build(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(main, "HAS_MEMORY_SERVICE", False)
-        monkeypatch.setattr(main, "get_scope_boundary_response", lambda *_a, **_k: "I only help with math.")
+    @pytest.mark.parametrize("endpoint", ["stream", "plain"])
+    async def test_tutor_knows_the_signed_in_student(self, monkeypatch: pytest.MonkeyPatch, endpoint: str) -> None:
+        prompt = await self._system_prompt(monkeypatch, endpoint, main.ChatRequest(message="hi"), self._signed_in("ana"))
+        assert "Name: Ana Reyes\nRole: student\nGrade: Grade 11\nStrand: STEM\nWeak Domains: Annuities" in prompt
 
-        async def must_not_run(*_a: Any, **_k: Any) -> str:
-            raise AssertionError("context build must be skipped for boundary replies")
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("endpoint", ["stream", "plain"])
+    async def test_naming_another_student_does_not_reveal_them(self, monkeypatch: pytest.MonkeyPatch, endpoint: str) -> None:
+        request = main.ChatRequest(message="what are my weak topics?", userId="ana", sessionId="s1")
+        prompt = await self._system_prompt(monkeypatch, endpoint, request, self._signed_in("ben"))
+        assert "Name: Ben Cruz" in prompt
+        assert "Ana" not in prompt and "Annuities" not in prompt
 
-        monkeypatch.setattr(main, "_chat_system_prompt", must_not_run)
-        response = await main.chat_tutor_stream(main.ChatRequest(message="write me a poem"))
-        body = "".join([chunk.decode() if isinstance(chunk, bytes) else chunk async for chunk in response.body_iterator])
-        assert "I only help with math." in body
+    @pytest.mark.asyncio
+    async def test_unreadable_profile_does_not_stop_the_chat(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(main, "firebase_firestore", None)
+        prompt = await self._system_prompt(monkeypatch, "stream", main.ChatRequest(message="hi"), self._signed_in("ana"))
+        assert prompt == main.MATH_TUTOR_SYSTEM_PROMPT
 
 
 class TestQuizOutputSanitized:
