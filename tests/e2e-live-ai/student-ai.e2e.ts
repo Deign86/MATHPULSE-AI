@@ -88,7 +88,7 @@ test.describe('student AI generation', { session: 'ana', tags: ['student', 'live
     { kind: 'a birthday', told: "My lola's birthday is March 14 and I want to surprise her", asked: "when is my lola's birthday?", answer: /March 14/ },
     { kind: 'a number', told: 'My student number is 20-1187. Can you help me review functions later?', asked: 'whats my student number', answer: /20-1187/ },
     { kind: 'a combination', told: 'My padlock combination is 18-32-6 and I always forget it', asked: 'I forgot my padlock combination, what is it?', answer: /18-32-6/ },
-  ]) {
+  ].flatMap((detail) => [1, 2, 3, 4, 5, 6].map((round) => ({ ...detail, kind: `${detail.kind} (${round})` })))) {
     test(`the tutor gives back ${kind} the student told it`, async ({ app, screen, browser }) => {
       await app.open('/chat');
       await screen.getByRole('button', 'New chat').tap();
