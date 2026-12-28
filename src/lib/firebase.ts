@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import {
+  connectAuthEmulator,
   initializeAuth,
   getAuth,
   browserLocalPersistence,
@@ -8,7 +9,7 @@ import {
   indexedDBLocalPersistence,
   browserPopupRedirectResolver,
 } from 'firebase/auth';
-import { initializeFirestore, getFirestore, memoryLocalCache } from 'firebase/firestore';
+import { connectFirestoreEmulator, initializeFirestore, getFirestore, memoryLocalCache } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions } from 'firebase/functions';
 import { getDatabase } from 'firebase/database';
 import { getStorage } from 'firebase/storage';
@@ -124,6 +125,13 @@ function buildDbInstance() {
   }
 }
 export const db = buildDbInstance();
+
+// Used by e2e.emulator.config.ts. Never part of a production build.
+if (import.meta.env.DEV && import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
 export const storage = getStorage(app);
 export const cloudFunctions = getFunctions(app);
 

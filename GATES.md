@@ -44,3 +44,8 @@ Scope: compared with the project's requirements (work breakdown 1.2.1, 1.3.4, 1.
 
 - [x] G9: The new screens render without errors or horizontal overflow at 390px and 1280px in Chromium
   EVIDENCE: Chromium against local Auth and Firestore emulators with the real rules: dashboard, tasks and friends at 390, 768 and 1280px had scroll overflow 0 and no page errors; class report download, risk override, task assignment and resume were driven at 1280px and the saved documents read back
+
+- [x] G10: Each new feature works end to end in a browser against the repository's own rules
+  CHECK: npm run test:e2e:emulator 2>&1 | grep -E "^\s+Tests "
+  EXPECT: /Tests\s+\d+ passed \(\d+\)/
+  EVIDENCE: Tests 22 passed (22); putting the old achievement bug back makes the friend-badge test fail
