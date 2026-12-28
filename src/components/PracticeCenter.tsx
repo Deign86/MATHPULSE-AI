@@ -1,15 +1,19 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { recordGet } from '../utils/memberOf';
-import { Award, Clock, Target, Zap, Trophy, BookOpen, PenTool, Loader2, TrendingUp, DollarSign, Brain, Dice5, BarChart3, Crosshair, FlaskConical, ScatterChart, CheckCircle, History, X, type LucideIcon } from 'lucide-react';
+import { Award, Clock, Target, Zap, Trophy, BookOpen, Layers, PenTool, Loader2, TrendingUp, DollarSign, Brain, Dice5, BarChart3, Crosshair, FlaskConical, ScatterChart, CheckCircle, History, X, type LucideIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Quiz, QuizAnswerRecord } from './QuizExperience';
+import FlashcardDeck from './FlashcardDeck';
 import MathPulseLoader from './ui/MathPulseLoader';
+import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
 import { SHS_MATH_SUBJECTS, getActiveSubjectIdsForGrade, type SubjectId } from '../data/subjects';
 import { normalizeDiagnosticTopic } from '../lib/diagnosticTopics';
 import {
   fetchPracticeStats,
+  generateFlashcards,
   generatePracticeSession,
+  type Flashcard,
   type PracticeStatsResponse,
 } from '../services/practiceService';
 
@@ -77,6 +81,8 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
   const [practiceStats, setPracticeStats] = useState<PracticeStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [generatingTopic, setGeneratingTopic] = useState<string | null>(null);
+  const [flashcardDeck, setFlashcardDeck] = useState<{ topic: string; cards: Flashcard[] } | null>(null);
+  const [loadingFlashcards, setLoadingFlashcards] = useState(false);
   const [historyModal, setHistoryModal] = useState<{ topic: string; items: Array<{ date: string; score: number; difficulty: string }> } | null>(null);
 
   const availableSubjects = useMemo(() => {
@@ -171,6 +177,22 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
   // SAFETY: trusted internal value already conforms to the asserted type.
   const totalXPEarned = practiceStats?.totalXPEarned ?? (userProfile as any)?.totalXP ?? 0;
   const avgScore = practiceStats?.averageScore ?? 0;
+
+  const handleOpenFlashcards = async (topic: TopicCard) => {
+    if (!userId || loadingFlashcards || generatingTopic) return;
+    setLoadingFlashcards(true);
+    try {
+      setFlashcardDeck({
+        topic: topic.name,
+        cards: await generateFlashcards({ userId, subject: topic.subject, topic: topic.name }),
+      });
+    } catch (error) {
+      console.error('Failed to generate flashcards:', error);
+      toast.error('Flashcards could not be made right now. Please try again.');
+    } finally {
+      setLoadingFlashcards(false);
+    }
+  };
 
   const handleStartQuiz = useCallback(async (topic: TopicCard) => {
     if (!userId || generatingTopic) return;
@@ -343,6 +365,13 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
         </div>
       </div>
 
+      {loadingFlashcards && (
+        <MathPulseLoader title="Making flashcards..." subtitle="AI is writing cards for this topic" fullScreen={true} />
+      )}
+      {flashcardDeck && (
+        <FlashcardDeck topic={flashcardDeck.topic} cards={flashcardDeck.cards} onClose={() => setFlashcardDeck(null)} />
+      )}
+
       {/* Loading Overlay */}
       {generatingTopic && (
         <MathPulseLoader
@@ -437,6 +466,14 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
                   }`}>
                     {generatingTopic === topic.id ? 'Loading...' : completedTopics.has(topic.name.toLowerCase()) ? 'Retry' : 'Start'}
                   </div>
+                  <button
+                    type="button"
+                    aria-label={`Flashcards for ${topic.name}`}
+                    onClick={(event) => { event.stopPropagation(); void handleOpenFlashcards(topic); }}
+                    className="flex items-center gap-1 px-2 py-1 pointer-coarse:min-h-11 rounded-lg text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 transition-colors"
+                  >
+                    <Layers size={12} /> Flashcards
+                  </button>
                   {completedTopics.has(topic.name.toLowerCase()) && (
                     <button
                       onClick={(e) => { e.stopPropagation(); const data = completedTopics.get(topic.name.toLowerCase()); setHistoryModal({ topic: topic.name, items: data?.history || [] }); }}

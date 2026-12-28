@@ -3,7 +3,8 @@
 
 import { auth } from '../lib/firebase';
 import { db } from '../lib/firebase';
-import { collection, addDoc, serverTimestamp, query, where, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, where, getDocs, deleteDoc, doc, onSnapshot } from 'firebase/firestore';
+import { z } from 'zod';
 import { apiUrl } from '../config/env';
 
 // ─── Types ────────────────────────────────────────────────────
@@ -205,6 +206,33 @@ export async function getAssignedModuleIds(studentId: string): Promise<string[]>
   );
   const snap = await getDocs(q);
   return snap.docs.map((d) => d.id);
+}
+
+export interface AssignedPlan {
+  id: string;
+  summary: string;
+}
+
+const assignedPlanContract = z.object({
+  summary: z.string().catch('Open it to see your next steps.'),
+  createdAt: z.object({ seconds: z.number() }).nullish().catch(null),
+});
+
+/** The student's own assigned plans, newest first. */
+export function subscribeToAssignedPlans(
+  studentId: string,
+  onChange: (plans: AssignedPlan[]) => void,
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'modules'), where('assignedTo', '==', studentId)),
+    (snapshot) => {
+      const plans = snapshot.docs.map((entry) => ({ id: entry.id, ...assignedPlanContract.parse(entry.data()) }));
+      // A write still in flight has no server time yet, so it is the newest.
+      plans.sort((a, b) => (b.createdAt?.seconds ?? Infinity) - (a.createdAt?.seconds ?? Infinity));
+      onChange(plans.map(({ id, summary }) => ({ id, summary })));
+    },
+    (error) => console.warn('[interventionService] assigned plans not loaded:', error),
+  );
 }
 
 /** Revoke (delete) all assigned intervention modules for a student */

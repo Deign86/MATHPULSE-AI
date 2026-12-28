@@ -53,7 +53,7 @@ export const onAttendanceUpdate = functions.firestore
         // Critical attendance — notify teacher
         const studentDoc = await db.collection("users").doc(lrn).get();
         const studentData = studentDoc.data();
-        const teacherId = studentData?.teacherId;
+        const teacherId = studentData?.teacherId || studentData?.adviserTeacherId;
         const name = studentData?.displayName || studentData?.name || lrn;
 
         if (teacherId) {

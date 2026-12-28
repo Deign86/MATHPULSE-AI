@@ -51,6 +51,7 @@ export {
 } from "./triggers/onStudentProfileUpdated";
 
 export { onActivityScoreWritten, onExternalGradeWritten, runWriBatchRecalc } from "./triggers/riskTriggers";
+export { onFriendRequestWritten } from "./triggers/onFriendRequestWritten";
 export { onModuleStatusUpdate } from "./triggers/onModuleStatusUpdate";
 
 // ─── HTTP Callable Functions ─────────────────────────────────

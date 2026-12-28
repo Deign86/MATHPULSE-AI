@@ -114,6 +114,21 @@ export const generatePracticeSession = async (
   }, AI_GENERATE_OPTS);
 };
 
+export interface Flashcard {
+  front: string;
+  back: string;
+}
+
+export const generateFlashcards = async (
+  params: { userId: string; subject: string; topic: string },
+): Promise<Flashcard[]> => {
+  const response = await apiFetch<{ cards: Flashcard[] }>('/api/practice/flashcards', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  }, AI_GENERATE_OPTS);
+  return response.cards;
+};
+
 export const submitPracticeSession = async (
   submission: SubmitPracticeRequest,
 ): Promise<SubmitPracticeResponse> => {

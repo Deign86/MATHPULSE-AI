@@ -780,7 +780,7 @@ export default function DataImportView({
                     : 'border-sky-400 hover:border-sky-600 bg-gradient-to-b from-sky-50/40 to-sky-50/20 hover:bg-sky-50/70 shadow-2xs hover:shadow-sm hover:-translate-y-0.5'
                 }`}
               >
-                <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls" onChange={(e) => { const f = e.target.files?.[0]; if(f) handleSelectClassRecordsFile(f); }} className="hidden" />
+                <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls,.pdf,.docx" onChange={(e) => { const f = e.target.files?.[0]; if(f) handleSelectClassRecordsFile(f); }} className="hidden" />
 
                 <div className="flex flex-col items-center justify-center my-auto py-2">
                   <div className={`w-14 h-14 rounded-2xl bg-sky-100/80 flex items-center justify-center mb-3 text-sky-600 transition-all duration-200 border-2 border-sky-300 shadow-2xs ${dragOver1 ? 'scale-110 bg-sky-200' : 'group-hover:scale-105 group-hover:bg-sky-200/80'}`}>
@@ -788,20 +788,22 @@ export default function DataImportView({
                   </div>
 
                   <h3 className="text-base sm:text-lg font-bold text-slate-800 mb-1 font-display">
-                    {uploadingClassRecords ? 'Processing Class Records...' : 'Upload Class Spreadsheet'}
+                    {uploadingClassRecords ? 'Processing Class Records...' : 'Upload Class Record'}
                   </h3>
                   <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
-                    Select a spreadsheet or browse files from your computer
+                    Spreadsheets, or a PDF or Word file with the class table
                   </p>
                 </div>
 
                 {/* Footer Info & File Type Chips */}
                 <div className="w-full flex items-center justify-between pt-3 border-t border-sky-200/60 text-[11px] text-slate-400">
                   <span className="font-semibold text-slate-600">Supported Formats</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap justify-end items-center gap-1.5">
                     <span className="px-2 py-0.5 bg-white text-sky-700 font-bold text-[10px] rounded-md border border-sky-200 shadow-2xs">.CSV</span>
                     <span className="px-2 py-0.5 bg-white text-sky-700 font-bold text-[10px] rounded-md border border-sky-200 shadow-2xs">.XLSX</span>
                     <span className="px-2 py-0.5 bg-white text-sky-700 font-bold text-[10px] rounded-md border border-sky-200 shadow-2xs">.XLS</span>
+                    <span className="px-2 py-0.5 bg-white text-sky-700 font-bold text-[10px] rounded-md border border-sky-200 shadow-2xs">.PDF</span>
+                    <span className="px-2 py-0.5 bg-white text-sky-700 font-bold text-[10px] rounded-md border border-sky-200 shadow-2xs">.DOCX</span>
                   </div>
                 </div>
               </div>

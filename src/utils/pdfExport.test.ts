@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createGradesPdf } from './pdfExport';
+import { createClassReportPdf, createGradesPdf, createWorksheetPdf } from './pdfExport';
 
 const countPdfPages = (pdfBytes: Uint8Array): number => {
   const pdfText = new TextDecoder().decode(pdfBytes);
@@ -87,5 +87,45 @@ describe('createGradesPdf', () => {
 
     expect(source).toContain("Promise.all([import('jspdf'), import('jspdf-autotable')])");
     expect(source).not.toMatch(/from\s+['"]jspdf(?:-autotable)?['"]/);
+  });
+});
+
+describe('createClassReportPdf', () => {
+  it('lists every student with their risk label and the class average', async () => {
+    const pdfText = await readPdfText(await createClassReportPdf({
+      className: 'Grade 11 - STEM A',
+      teacherName: 'Ms. Cruz',
+      exportDate: '2026-12-28',
+      classAverage: 71.6,
+      students: [
+        { name: 'Ada Lovelace', lrn: '123456789012', score: 91, risk: 'Low Risk', weakestTopic: 'Logic' },
+        { name: 'Alan Turing', score: null, risk: 'High Risk', weakestTopic: 'Functions' },
+      ],
+      topics: [{ name: 'Annuities', average: 48 }],
+    }));
+
+    for (const text of ['Class Report', '72%', 'Ada Lovelace', '123456789012', 'Alan Turing', 'No scores', 'High Risk', 'Annuities', '48%']) {
+      expect(pdfText).toContain(text);
+    }
+  });
+});
+
+describe('createWorksheetPdf', () => {
+  it('keeps the answers on a separate key after the questions', async () => {
+    const pdf = await createWorksheetPdf({
+      title: 'Functions Quiz',
+      gradeLevel: 'Grade 11',
+      exportDate: '2026-12-28',
+      questions: [
+        { question: 'Evaluate $f(2)$', options: ['A. 4', 'B. 6'], correctAnswer: 'KEY-ONE', points: 2 },
+        { question: 'State the domain.', correctAnswer: 'KEY-TWO', points: 3 },
+      ],
+    });
+    const pdfText = await readPdfText(pdf);
+
+    expect(countPdfPages(new Uint8Array(await pdf.arrayBuffer()))).toBe(2);
+    expect(pdfText.indexOf('State the domain.')).toBeLessThan(pdfText.indexOf('Answer Key'));
+    expect(pdfText.indexOf('KEY-ONE')).toBeGreaterThan(pdfText.indexOf('Answer Key'));
+    expect(pdfText).toContain('B. 6');
   });
 });

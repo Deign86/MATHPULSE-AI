@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { LayoutDashboard, BookOpen, MessageSquare, GraduationCap, Users, BarChart3, Shield, Trophy, Shirt, Swords, ChevronLeft, ChevronRight, X, Database, School } from 'lucide-react';
+import { LayoutDashboard, BookOpen, MessageSquare, GraduationCap, Users, BarChart3, Shield, Trophy, Shirt, Swords, ListTodo, UserPlus, ChevronLeft, ChevronRight, X, Database, School } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { cn } from './ui/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
@@ -127,6 +127,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             { icon: LayoutDashboard, label: 'Dashboard' },
             { icon: BookOpen, label: 'Modules' },
             { icon: MessageSquare, label: 'AI Chat' },
+            { icon: ListTodo, label: 'Tasks' },
           ],
         },
         {
@@ -135,6 +136,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             { icon: GraduationCap, label: 'Grades', displayLabel: 'Assessment' },
             { icon: Swords, label: 'Quiz Battle', displayLabel: 'Quiz Battle' },
             { icon: Trophy, label: 'Leaderboard', displayLabel: 'Leadership Board' },
+            { icon: UserPlus, label: 'Friends' },
           ],
         },
         {

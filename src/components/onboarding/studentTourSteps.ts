@@ -156,7 +156,27 @@ const settings: TourPage = {
   ],
 };
 
-export const studentTourPages: readonly TourPage[] = [dashboard, modules, grades, aiChat, quizBattle, leaderboard, avatarStudio, rewards, profile, settings];
+const tasks: TourPage = {
+  tab: 'Tasks',
+  label: 'Tasks',
+  overview: { tab: 'Tasks', title: 'Tasks', description: 'Tasks from your teacher and your own to-dos on one board. On a phone, Tasks is in the Modules menu.', target: '[data-tour-nav="Tasks"]', menu: 'Tasks' },
+  steps: [
+    { tab: 'Tasks', title: 'Add your own task', description: 'Type what you need to do, pick a due date and tap Add task.', target: at('tasks-add') },
+    { tab: 'Tasks', title: 'Move tasks along', description: 'Drag a card to another column, or use its arrow buttons. Only your teacher can delete tasks they assigned.', target: at('tasks-board') },
+  ],
+};
+
+const friends: TourPage = {
+  tab: 'Friends',
+  label: 'Friends',
+  overview: { tab: 'Friends', title: 'Friends', description: 'Add classmates and compare levels and XP. On a phone, Friends is in the Quiz Battle menu.', target: '[data-tour-nav="Friends"]', menu: 'Friends' },
+  steps: [
+    { tab: 'Friends', title: 'Find classmates', description: 'Type at least two letters of a name, then send a friend request.', target: at('friends-search') },
+    { tab: 'Friends', title: 'Your friends', description: 'Friends are ranked by XP. Requests you receive appear above this list.', target: at('friends-list') },
+  ],
+};
+
+export const studentTourPages: readonly TourPage[] = [dashboard, modules, grades, aiChat, tasks, quizBattle, leaderboard, friends, avatarStudio, rewards, profile, settings];
 
 const welcome: TourStep = {
   tab: 'Dashboard',

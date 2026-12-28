@@ -33,6 +33,39 @@ function deriveRiskStatus(wri: number | null): "safe" | "watch" | "intervene" | 
 
 // ─── Risk Response Automation ──────────────────────────────────
 
+type RiskStatus = "safe" | "watch" | "intervene" | "critical" | "at_risk";
+
+/**
+ * Student-doc fields for a risk band. Every band sets the lock fields, so a
+ * student who moves out of a band never keeps that band's locks.
+ */
+export function buildRiskResponseUpdate(status: RiskStatus): admin.firestore.DocumentData {
+  const open = { lockedFeatures: [], teacherAckRequired: false };
+  switch (status) {
+    case "safe":
+      return { ...open, moduleDifficulty: "normal", extraHintsEnabled: false, xpMultiplier: 1.0, tutorCheckInFactor: 1 };
+    case "watch":
+      return { ...open, moduleDifficulty: "easier", extraHintsEnabled: true, xpMultiplier: 1.2 };
+    case "intervene":
+      return { ...open, moduleDifficulty: "remedial", extraHintsEnabled: true, xpMultiplier: 1.5, tutorCheckInFactor: 2 };
+    case "critical":
+      return {
+        moduleDifficulty: "remedial",
+        lockedFeatures: ["leaderboard", "cosmetic_shop", "bonus_challenges"],
+        teacherAckRequired: false,
+        tutorCheckInFactor: 3,
+      };
+    case "at_risk":
+      return {
+        moduleDifficulty: "remedial",
+        lockedFeatures: ["leaderboard", "cosmetic_shop", "bonus_challenges", "optional_modules"],
+        tutorCheckInFactor: 5,
+        teacherAckRequired: true,
+        teacherAcknowledged: false,
+      };
+  }
+}
+
 /**
  * Apply automated system responses when a student's WRI status changes.
  * Fires after WRI recalculation when the status has actually changed.
@@ -49,7 +82,7 @@ async function applyRiskResponse(
   const studentRef = db.collection("users").doc(studentId);
   const studentSnap = await studentRef.get();
   const studentData = studentSnap.exists ? studentSnap.data() : {};
-  const teacherId = studentData?.teacherId;
+  const teacherId = studentData?.teacherId || studentData?.adviserTeacherId;
   const studentName =
     studentData?.displayName ||
     studentData?.name ||
@@ -57,48 +90,9 @@ async function applyRiskResponse(
 
   functions.logger.info(`[RISK_RESPONSE] ${studentId}: ${previousStatus ?? "null"} → ${newStatus}`, { wri });
 
-  // Build the update payload for the student doc
-  const updatePayload: admin.firestore.DocumentData = {};
-
-  switch (newStatus) {
-    case "watch":
-      updatePayload.moduleDifficulty = "easier";
-      updatePayload.extraHintsEnabled = true;
-      updatePayload.xpMultiplier = 1.2;
-      break;
-
-    case "intervene":
-      updatePayload.moduleDifficulty = "remedial";
-      updatePayload.extraHintsEnabled = true;
-      updatePayload.xpMultiplier = 1.5;
-      updatePayload.tutorCheckInFactor = 2;
-      break;
-
-    case "critical":
-      updatePayload.moduleDifficulty = "remedial";
-      updatePayload.lockedFeatures = ["leaderboard", "cosmetic_shop", "bonus_challenges"];
-      updatePayload.tutorCheckInFactor = 3;
-      break;
-
-    case "at_risk":
-      updatePayload.moduleDifficulty = "remedial";
-      updatePayload.lockedFeatures = ["leaderboard", "cosmetic_shop", "bonus_challenges", "optional_modules"];
-      updatePayload.tutorCheckInFactor = 5;
-      updatePayload.teacherAckRequired = true;
-      updatePayload.teacherAcknowledged = false;
-      break;
-
-    case "safe":
-      updatePayload.moduleDifficulty = "normal";
-      updatePayload.extraHintsEnabled = false;
-      updatePayload.xpMultiplier = 1.0;
-      updatePayload.lockedFeatures = [];
-      updatePayload.tutorCheckInFactor = 1;
-      updatePayload.teacherAckRequired = false;
-      break;
-  }
-
-  if (Object.keys(updatePayload).length > 0) {
+  // Roster-only students have no users doc to adjust; the checklist below still applies.
+  if (studentSnap.exists) {
+    const updatePayload = buildRiskResponseUpdate(newStatus);
     await studentRef.update(updatePayload);
     functions.logger.info(`[RISK_RESPONSE] ${studentId}: student doc updated`, updatePayload);
   }
@@ -166,7 +160,7 @@ async function applyRiskResponse(
   }
 
   // Generate AI tutor check-in for watch and below
-  if (newStatus === "watch" || newStatus === "intervene" || newStatus === "critical" || newStatus === "at_risk") {
+  if (studentSnap.exists && newStatus !== "safe") {
     try {
       await generateTutorCheckIn(studentId, studentName, newStatus, wri, studentData);
     } catch (err: any) {

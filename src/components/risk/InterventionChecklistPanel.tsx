@@ -6,6 +6,7 @@ import { motion } from 'motion/react';
 import { CheckSquare, Square, CheckCircle, Loader2, ClipboardList } from 'lucide-react';
 import { doc, onSnapshot, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
+import { toast } from 'sonner';
 import { Button } from '../ui/button';
 
 interface ChecklistItem {
@@ -24,14 +25,21 @@ interface InterventionChecklist {
 }
 
 interface InterventionChecklistPanelProps {
+  /** Id the risk trigger uses (managedStudents id). */
   studentId: string;
+  /** The student's sign-in account, which carries the progress pause. */
+  accountUid?: string;
   studentName?: string;
+  teacherId?: string;
 }
 
 export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProps> = ({
   studentId,
+  accountUid = studentId,
   studentName,
+  teacherId,
 }) => {
+  const [paused, setPaused] = useState(false);
   const [checklist, setChecklist] = useState<InterventionChecklist | null>(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
@@ -67,6 +75,16 @@ export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProp
     return unsubscribe;
   }, [studentId]);
 
+  // The pause lives on the student's account and can outlast (or predate) a checklist.
+  useEffect(() => onSnapshot(
+    doc(db, 'users', accountUid),
+    (snap) => {
+      const account = snap.data();
+      setPaused(account?.teacherAckRequired === true && account.teacherAcknowledged !== true);
+    },
+    (error) => console.error('[InterventionChecklistPanel] pause status error:', error),
+  ), [accountUid]);
+
   const toggleItem = async (itemId: string) => {
     if (!checklist || updating) return;
     setUpdating(true);
@@ -86,25 +104,28 @@ export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProp
   };
 
   const acknowledge = async () => {
-    if (!checklist || updating) return;
+    if (updating) return;
     setUpdating(true);
 
     try {
-      const checklistRef = doc(db, 'interventionChecklists', studentId);
-      await updateDoc(checklistRef, {
-        acknowledged: true,
-        acknowledgedAt: serverTimestamp(),
-      });
-
-      // Also acknowledge on the student doc to unlock progress
-      const studentRef = doc(db, 'users', studentId);
-      await updateDoc(studentRef, {
-        teacherAcknowledged: true,
-        teacherAckRequired: false,
-        teacherAcknowledgedAt: serverTimestamp(),
-      });
+      if (paused) {
+        await updateDoc(doc(db, 'users', accountUid), {
+          teacherAcknowledged: true,
+          teacherAckRequired: false,
+          teacherAcknowledgedAt: serverTimestamp(),
+        });
+      }
+      if (checklist) {
+        await updateDoc(doc(db, 'interventionChecklists', studentId), {
+          acknowledged: true,
+          acknowledgedAt: serverTimestamp(),
+          acknowledgedBy: teacherId ?? null,
+        });
+      }
+      toast.success(paused ? 'Progress resumed for this student.' : 'Checklist acknowledged.');
     } catch (err) {
       console.error('[InterventionChecklistPanel] acknowledge error:', err);
+      toast.error('Could not save your acknowledgment. Please try again.');
     } finally {
       setUpdating(false);
     }
@@ -119,13 +140,16 @@ export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProp
     );
   }
 
-  if (!checklist) {
-    return (
-      <div className="text-sm text-slate-400 py-2">
-        No intervention checklist generated yet.
-      </div>
-    );
-  }
+  const pauseNotice = paused && (
+    <div role="status" className="flex flex-col sm:flex-row sm:items-center gap-3 mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2">
+      <p className="flex-1 text-sm text-rose-800">
+        <strong>{studentName || 'This student'}'s progress is paused.</strong> They cannot open lessons until you acknowledge.
+      </p>
+      <Button size="sm" onClick={acknowledge} disabled={updating}>Acknowledge & resume</Button>
+    </div>
+  );
+
+  if (!checklist) return pauseNotice || null;
 
   const completedCount = checklist.items.filter((i) => i.completed).length;
   const allCompleted = completedCount === checklist.items.length;
@@ -136,10 +160,11 @@ export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProp
       animate={{ opacity: 1, y: 0 }}
       className="bg-white border border-slate-200 rounded-lg p-4 mt-3"
     >
+      {pauseNotice}
       <div className="flex items-center gap-2 mb-3">
         <ClipboardList size={16} className="text-rose-500" />
         <h4 className="text-sm font-semibold text-slate-800">
-          Intervention Checklist {studentName ? `— ${studentName}` : ''}
+          Intervention Checklist {studentName && `for ${studentName}`}
         </h4>
         <span className="text-xs text-slate-400 ml-auto">
           {completedCount}/{checklist.items.length} completed
@@ -170,7 +195,7 @@ export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProp
         ))}
       </div>
 
-      {!checklist.acknowledged && (
+      {!checklist.acknowledged && !paused && (
         <div className="mt-4 flex items-center justify-between">
           <div className="text-xs text-slate-500">
             {allCompleted
@@ -188,7 +213,7 @@ export const InterventionChecklistPanel: React.FC<InterventionChecklistPanelProp
             ) : (
               <CheckCircle size={12} className="mr-1" />
             )}
-            Acknowledge & Unlock
+            Acknowledge
           </Button>
         </div>
       )}

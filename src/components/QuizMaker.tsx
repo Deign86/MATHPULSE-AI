@@ -6,7 +6,7 @@ import {
   ChevronRight, ChevronLeft, Plus, Minus, Eye, Wand2, Download, Copy, Check,
   AlertCircle, Loader2, GraduationCap, Layers, TrendingUp, Bell,
   FileText, Calculator, ChevronUp, Info, Lightbulb,
-  Save, Send, Library, Trash2, Users, Search, HelpCircle, Award, ListChecks, CheckCircle2,
+  Save, Send, Library, Trash2, Users, Search, HelpCircle, Award, ListChecks, CheckCircle2, Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { buildQuizRequestBasics } from '../utils/quizRequest';
@@ -37,6 +37,7 @@ import {
 } from '../services/quizService';
 import { getStudentsByTeacherWithPhotos, type ManagedStudent } from '../services/studentService';
 import type { GeneratedQuiz, AIQuizQuestion, GeneratedQuizStatus } from '../types/models';
+import QuestionEditor from './QuestionEditor';
 import QuizExperience, { type Quiz as ExperienceQuiz } from './QuizExperience';
 
 export function isNum<T>(value: T): value is T & number {
@@ -255,6 +256,7 @@ const QuizMaker: React.FC<QuizMakerProps> = ({
 
   // Save / Assign / Publish state
   const [saving, setSaving] = useState(false);
+  const [editingQuestion, setEditingQuestion] = useState<QuizQuestionGenerated | null>(null);
   const [savedQuizId, setSavedQuizId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [showAssignModal, setShowAssignModal] = useState(false);
@@ -781,6 +783,49 @@ const QuizMaker: React.FC<QuizMakerProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportWorksheet = async () => {
+    if (!quizResult) return;
+    try {
+      const { createWorksheetPdf, downloadBlob } = await import('../utils/pdfExport');
+      const quiz = buildGeneratedQuiz(quizResult);
+      const pdf = await createWorksheetPdf({
+        title: quiz.title,
+        gradeLevel: quiz.gradeLevel,
+        exportDate: new Date().toLocaleDateString('en-CA'),
+        questions: quizResult.questions,
+      });
+      downloadBlob(pdf, `worksheet_${selectedGrade.replace(/\s/g, '_')}_${Date.now()}.pdf`);
+    } catch (error) {
+      console.error('[QuizMaker] worksheet export failed:', error);
+      toast.error('Failed to create the worksheet. Please try again.');
+    }
+  };
+
+  const handleSaveQuestion = async (edited: QuizQuestionGenerated) => {
+    if (!quizResult) return;
+    const questions = quizResult.questions.map((question) => (question === editingQuestion ? edited : question));
+    const updatedQuiz: QuizGenerationResponse = {
+      ...quizResult,
+      questions,
+      totalPoints: questions.reduce((total, question) => total + question.points, 0),
+    };
+    setQuizResult(updatedQuiz);
+    setEditingQuestion(null);
+    if (!savedQuizId || !currentUser) return;
+    // The quiz is already stored, so publishing or assigning must use the edited version.
+    try {
+      const quizFields = buildGeneratedQuiz(updatedQuiz);
+      const status = bankQuizzes.find((quiz) => quiz.id === savedQuizId)?.status ?? 'draft';
+      await saveGeneratedQuiz(quizFields, currentUser.uid, { documentId: savedQuizId });
+      if (status === 'published') await publishQuiz(savedQuizId);
+      upsertBankQuiz({ ...quizFields, id: savedQuizId, teacherId: currentUser.uid, status });
+      toast.success('Question updated.');
+    } catch (error) {
+      console.error('[QuizMaker] saving the edited question failed:', error);
+      toast.error('The change is on screen but not saved. Use Save to try again.');
+    }
+  };
+
   const isFormValid = selectedTopics.length > 0 || Object.values(mergedAvailableTopics).flat().length > 0;
 
   // ─── Save / Publish / Assign Handlers ─────────────────────
@@ -1214,8 +1259,11 @@ const QuizMaker: React.FC<QuizMakerProps> = ({
         </div>
 
         {/* Expanded content */}
+        {editingQuestion === q && (
+          <QuestionEditor question={q} onSave={(edited) => void handleSaveQuestion(edited)} onCancel={() => setEditingQuestion(null)} />
+        )}
         <AnimatePresence>
-          {isExpanded && (
+          {isExpanded && editingQuestion !== q && (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
@@ -1274,6 +1322,14 @@ const QuizMaker: React.FC<QuizMakerProps> = ({
                 <div className="flex flex-wrap gap-3 sm:gap-6 text-[11px] sm:text-[12px] font-medium text-[#64748b] mt-3 sm:mt-5 pt-3 sm:pt-4 border-t border-slate-100">
                   <span className="flex items-center gap-1.5"><FileText size={13} /> <strong className="text-[#1e293b]">Type:</strong> {recordGet(QUESTION_TYPE_LABELS, q.questionType)?.label || q.questionType}</span>
                   <span className="flex items-center gap-1.5"><Brain size={13} /> <strong className="text-[#1e293b]">Bloom:</strong> {q.bloomLevel}</span>
+                  <button
+                    type="button"
+                    aria-label={`Edit question ${index + 1}`}
+                    onClick={() => setEditingQuestion(q)}
+                    className="flex items-center gap-1.5 pointer-coarse:min-h-11 ml-auto font-bold text-violet-700 hover:text-violet-900"
+                  >
+                    <Pencil size={13} /> Edit question
+                  </button>
                 </div>
               </div>
             </motion.div>
@@ -1970,7 +2026,7 @@ const QuizMaker: React.FC<QuizMakerProps> = ({
                 <p className="text-xs text-slate-600 mb-3">Quizzes are for registered students only. Take the quiz yourself with Preview quiz; preview attempts do not save progress or earn XP.</p>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-3 sm:mb-4">
                   <h3 className="text-base sm:text-lg font-bold font-display text-[#0a1628] leading-tight">Quiz Generated</h3>
-                  <div className="flex items-center gap-1.5 sm:gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <button
                       onClick={handleCopyQuiz}
                       className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 bg-white border border-[#dde3eb] rounded-lg text-[11px] sm:text-xs font-medium text-[#5a6578] hover:bg-[#edf1f7] transition-colors"
@@ -1984,6 +2040,14 @@ const QuizMaker: React.FC<QuizMakerProps> = ({
                     >
                       <Download size={13} />
                       Export JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExportWorksheet()}
+                      className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 bg-white border border-[#dde3eb] rounded-lg text-[11px] sm:text-xs font-medium text-[#5a6578] hover:bg-[#edf1f7] transition-colors"
+                    >
+                      <FileText size={13} />
+                      Worksheet PDF
                     </button>
                   </div>
                 </div>

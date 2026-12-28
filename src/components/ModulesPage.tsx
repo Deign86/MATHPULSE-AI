@@ -163,6 +163,7 @@ const ModulesPage: React.FC<ModulesPageProps> = ({
   const [activeTab, setActiveTab] = useState<ModulesTab>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('section') === 'assigned-quizzes') return 'practice';
+    if (params.get('section') === 'teacher-modules') return 'teacher_uploaded';
     const stored = sessionStorage.getItem('mathpulse_modules_tab');
     if (stored === 'practice' || stored === 'recommended' || stored === 'teacher_uploaded') {
       sessionStorage.removeItem('mathpulse_modules_tab');

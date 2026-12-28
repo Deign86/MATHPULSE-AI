@@ -54,6 +54,9 @@ import { InterventionStepGuide } from './InterventionStepGuide';
 import { normalizeTopicDisplay } from '../config/subjects';
 import { latexToPlainText } from '../utils/latexToPlainText';
 import { RiskBadge } from './risk/RiskBadge';
+import { InterventionChecklistPanel } from './risk/InterventionChecklistPanel';
+import { AssignTaskPanel } from './teacher/AssignTaskPanel';
+import { getRiskOverrides, setRiskOverride, type RiskLevel } from '../services/riskOverrideService';
 import {
   getClassroomsByTeacher,
   getStudentsByTeacher,
@@ -186,6 +189,8 @@ export interface StudentView {
   avgScore: number;
   riskLevel: 'high' | 'medium' | 'low';
   riskStatus?: 'safe' | 'watch' | 'intervene' | 'critical' | 'at_risk' | null;
+  /** Set while a teacher's label replaces the AI's; keeps the AI's own values. */
+  aiRisk?: Pick<StudentView, 'riskLevel' | 'riskStatus'>;
   wri?: number | null;
   weakestTopic: string;
   classroomId: string;
@@ -209,6 +214,35 @@ export interface StudentView {
   source?: 'registered' | 'import' | 'both';
   accountUid?: string;
   email?: string;
+}
+
+export const RISK_LABELS = { high: 'High Risk', medium: 'Medium Risk', low: 'Low Risk' } as const satisfies Record<RiskLevel, string>;
+
+/** Show the teacher's risk label instead of the AI's, or restore the AI's when there is none. */
+export function applyRiskOverride(student: StudentView, level: RiskLevel | undefined): StudentView {
+  const aiRisk = student.aiRisk ?? { riskLevel: student.riskLevel, riskStatus: student.riskStatus };
+  return level
+    ? { ...student, riskLevel: level, riskStatus: null, aiRisk }
+    : { ...student, ...aiRisk, aiRisk: undefined };
+}
+
+/** Class analytics come from the backend, which only knows the AI's labels. */
+export function applyRiskOverridesToReport(
+  report: ClassAnalyticsReport | null,
+  roster: StudentView[],
+): ClassAnalyticsReport | null {
+  if (!report || !roster.some((student) => student.aiRisk)) return report;
+  const students = report.students.map((summary) => {
+    const match = findRosterStudent(summary.student_id, roster);
+    return match?.aiRisk ? { ...summary, risk_level: RISK_LABELS[match.riskLevel] } : summary;
+  });
+  if (!report.insights) return { ...report, students };
+  const riskCounts: Record<string, number> = {};
+  students.forEach((summary) => {
+    const label = normalizeAnalyticsRisk(summary.risk_level);
+    riskCounts[label] = (riskCounts[label] ?? 0) + 1;
+  });
+  return { ...report, students, insights: { ...report.insights, risk_distribution: riskCounts } };
 }
 
 export function findRosterStudent(studentId: string, students: StudentView[]): StudentView | undefined {
@@ -856,7 +890,20 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   // Data from Firebase
   const [classes, setClasses] = useState<ClassView[]>([]);
-  const [allLoadedStudents, setStudents] = useState<StudentView[]>([]);
+  const [rosterStudents, setStudents] = useState<StudentView[]>([]);
+  const [riskOverrides, setRiskOverrides] = useState<Map<string, RiskLevel>>(new Map());
+  const allLoadedStudents = useMemo(
+    () => (riskOverrides.size === 0
+      ? rosterStudents
+      : rosterStudents.map((student) => applyRiskOverride(student, riskOverrides.get(student.id)))),
+    [rosterStudents, riskOverrides],
+  );
+  useEffect(() => {
+    if (!currentUser?.uid) return;
+    void getRiskOverrides(currentUser.uid)
+      .then(setRiskOverrides)
+      .catch((error) => console.warn('[TeacherDashboard] risk overrides not loaded:', error));
+  }, [currentUser?.uid]);
   // True when the list came from the all-students fallback (teacher has no students of their own).
   const [studentsAreUnassignedPool, setStudentsAreUnassignedPool] = useState(false);
   const { enrolled: students, unassigned: unassignedStudents } = useMemo(
@@ -2316,12 +2363,24 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 )}
                 {activeView === 'intervention' && selectedStudent && (
                   <InterventionView
-                    student={selectedStudent}
+                    student={applyRiskOverride(selectedStudent, riskOverrides.get(selectedStudent.id))}
+                    onRiskOverride={async (level) => {
+                      if (!currentUser) return;
+                      const studentId = selectedStudent.id;
+                      await setRiskOverride(currentUser.uid, studentId, level);
+                      setRiskOverrides((current) => {
+                        const next = new Map(current);
+                        if (level) next.set(studentId, level);
+                        else next.delete(studentId);
+                        return next;
+                      });
+                    }}
                     teacherId={currentUser?.uid || ''}
                     teacherName={teacherName}
                     initialCache={interventionCacheRef.current.get(selectedStudent.id)}
                     onCacheUpdate={(id, cache) => interventionCacheRef.current.set(id, cache)}
-                    onStudentUpdated={(updatedStudent) => {
+                    onStudentUpdated={(changedStudent) => {
+                      const updatedStudent = applyRiskOverride(changedStudent, undefined);
                       const previousStudentKey = selectedStudent ? buildStudentViewKey(selectedStudent) : null;
                       setSelectedStudent(updatedStudent);
                       setStudents((prev) =>
@@ -3884,7 +3943,8 @@ const AnalyticsView: React.FC<{
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedManagerId, setSelectedManagerId] = useState('');
     const [filterType, setFilterType] = useState('All');
-    const [backendReport, setBackendReport] = useState<ClassAnalyticsReport | null>(null);
+    const [aiReport, setBackendReport] = useState<ClassAnalyticsReport | null>(null);
+    const backendReport = useMemo(() => applyRiskOverridesToReport(aiReport, students), [aiReport, students]);
     const [backendLoading, setBackendLoading] = useState(true);
     const [backendError, setBackendError] = useState<string | null>(null);
     const [insightsRefreshing, setInsightsRefreshing] = useState(false);
@@ -3962,8 +4022,10 @@ const AnalyticsView: React.FC<{
             const uid = student.accountUid || student.id;
             unsubscribes.push(firestoreOnSnapshot(firestoreDoc(firestoreDb, 'progress', uid), (progressSnap) => {
               if (progressSnap.exists()) {
-                const avgScore = z.number().finite().safeParse(progressSnap.data().averageScore);
-                if (avgScore.success) {
+                const progress = progressSnap.data();
+                const avgScore = z.number().finite().safeParse(progress.averageScore);
+                // A new record starts at 0; that is not a score until a quiz is taken.
+                if (avgScore.success && (avgScore.data > 0 || progress.totalQuizzesCompleted > 0)) {
                   scores.set(student.id, avgScore.data);
                 } else {
                   scores.delete(student.id);
@@ -4141,6 +4203,33 @@ const AnalyticsView: React.FC<{
       return deriveTopicPerformance(backendReport?.insights?.topic_performance);
     }, [backendReport]);
 
+    const handleExportReport = async () => {
+      try {
+        const { createClassReportPdf, downloadBlob } = await import('../utils/pdfExport');
+        const exportDate = new Date().toLocaleDateString('en-CA');
+        const pdf = await createClassReportPdf({
+          className: selectedClass.name,
+          teacherName: userProfile?.name || 'Teacher',
+          exportDate,
+          classAverage: classAverage > 0 ? classAverage : null,
+          students: students.map((student) => ({
+            name: student.name,
+            lrn: student.lrn,
+            score: getStudentScore(student.id) ?? (student.avgScore > 0 ? student.avgScore : null),
+            risk: student.aiRisk
+              ? `${RISK_LABELS[student.riskLevel]} (set by teacher)`
+              : getStudentRisk(student.id) ?? RISK_LABELS[student.riskLevel],
+            weakestTopic: student.weakestTopic,
+          })),
+          topics: effectiveTopicPerformance.map((topic) => ({ name: topic.topic, average: topic.score })),
+        });
+        downloadBlob(pdf, `class-report-${selectedClass.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${exportDate}.pdf`);
+      } catch (error) {
+        console.error('[AnalyticsView] class report export failed:', error);
+        toast.error('Failed to create the class report. Please try again.');
+      }
+    };
+
     const handleRefreshInsights = async () => {
       setInsightsRefreshing(true);
       try {
@@ -4272,6 +4361,15 @@ const AnalyticsView: React.FC<{
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => void handleExportReport()}
+            className="flex items-center justify-center gap-1.5 text-xs sm:text-[13px] font-semibold text-slate-700 hover:text-indigo-600 bg-white/90 hover:bg-white px-3 sm:px-3.5 py-1.5 sm:py-2 pointer-coarse:min-h-11 rounded-xl border border-slate-200/80 shadow-xs transition-all active:scale-95 sm:ml-auto shrink-0"
+          >
+            <Printer size={14} />
+            <span>Class report (PDF)</span>
+          </button>
 
           {/* New Class on desktop */}
           <div className="hidden sm:flex items-center gap-2 shrink-0">
@@ -4669,6 +4767,7 @@ const LEARNING_PATH_ERROR = 'Unable to generate learning path. Please try again 
 
 const InterventionView: React.FC<{
   student: StudentView;
+  onRiskOverride: (level: RiskLevel | null) => Promise<void>;
   teacherId: string;
   teacherName: string;
   onStudentUpdated: (student: StudentView) => void;
@@ -4676,7 +4775,7 @@ const InterventionView: React.FC<{
   onNavigateToQuizMaker?: (tab?: 'create' | 'bank') => void;
   initialCache?: { lessonPlan: LessonPlanResponse | null; learningPath: string; gradeDraft: string; sectionDraft: string };
   onCacheUpdate?: (studentId: string, cache: { lessonPlan: LessonPlanResponse | null; learningPath: string; gradeDraft: string; sectionDraft: string }) => void;
-}> = ({ student, teacherId, teacherName, onStudentUpdated, onBack, onNavigateToQuizMaker, initialCache, onCacheUpdate }) => {
+}> = ({ student, onRiskOverride, teacherId, teacherName, onStudentUpdated, onBack, onNavigateToQuizMaker, initialCache, onCacheUpdate }) => {
   // SAFETY: trusted internal value already conforms to the asserted type.
   const normalizedRiskLevel = (student.riskLevel || 'low').toLowerCase() as 'high' | 'medium' | 'low';
   const isUrgentBarrier = normalizedRiskLevel === 'high' || normalizedRiskLevel === 'medium';
@@ -4710,6 +4809,24 @@ const InterventionView: React.FC<{
   }, [strugglesKey, effectiveWeakestTopic]);
 
   const [interventionPlan, setInterventionPlan] = useState<InterventionPlan | null>(null);
+  const [savingRisk, setSavingRisk] = useState(false);
+  // The teacher's label wins over the plan's AI label.
+  const planRisk = student.aiRisk ? '' : interventionPlan?.risk_level || '';
+  const riskText = planRisk || RISK_LABELS[student.riskLevel];
+
+  const handleRiskChange = async (choice: string) => {
+    const level = (['high', 'medium', 'low'] as const).find((option) => option === choice) ?? null;
+    setSavingRisk(true);
+    try {
+      await onRiskOverride(level);
+      toast.success(level ? `${student.name} is now marked ${RISK_LABELS[level]}.` : `${student.name} uses the AI risk label again.`);
+    } catch (error) {
+      console.error('[InterventionView] risk override failed:', error);
+      toast.error('Could not save the risk label. Please try again.');
+    } finally {
+      setSavingRisk(false);
+    }
+  };
   const [interventionTab, setInterventionTab] = useState<'overview' | 'path' | 'lesson'>('overview');
   const [interventionLoading, setInterventionLoading] = useState(true);
   const [isPathAssigned, setIsPathAssigned] = useState(false);
@@ -5267,15 +5384,15 @@ const InterventionView: React.FC<{
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">{student.name}</h2>
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                      (interventionPlan?.risk_level || '').includes('Critical')
+                      planRisk.includes('Critical')
                         ? 'text-red-700 bg-red-50 border-red-200 animate-pulse'
-                        : student.riskLevel === 'high' || (interventionPlan?.risk_level || '').includes('High')
+                        : student.riskLevel === 'high' || planRisk.includes('High')
                           ? 'text-rose-600 bg-rose-50 border-rose-100'
-                          : student.riskLevel === 'medium' || (interventionPlan?.risk_level || '').includes('Medium')
+                          : student.riskLevel === 'medium' || planRisk.includes('Medium')
                             ? 'text-amber-600 bg-amber-50 border-amber-100'
                             : 'text-emerald-600 bg-emerald-50 border-emerald-100'
                     }`}>
-                      {interventionPlan?.risk_level || (student.riskLevel === 'high' ? 'High Risk' : student.riskLevel === 'medium' ? 'Medium Risk' : 'Low Risk')}
+                      {riskText}
                     </span>
                   </div>
                   <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
@@ -5453,6 +5570,38 @@ const InterventionView: React.FC<{
           {/* TAB 1: OVERVIEW & DIAGNOSIS */}
           {interventionTab === 'overview' && (
             <>
+              <section aria-label="Risk label" className="bg-white rounded-[20px] p-4 sm:p-6 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1">
+                  <h3 className="text-[15px] font-bold text-[#1e293b]">Risk label: {riskText}</h3>
+                  <p className="text-xs text-slate-500">
+                    {student.aiRisk
+                      ? `You set this label. The AI says ${RISK_LABELS[student.aiRisk.riskLevel]}.`
+                      : 'Set by the AI from grades and activity. You can replace it with your own judgment.'}
+                  </p>
+                </div>
+                <select
+                  aria-label="Override risk label"
+                  value={student.aiRisk ? student.riskLevel : ''}
+                  disabled={savingRisk}
+                  onChange={(event) => void handleRiskChange(event.target.value)}
+                  className="h-10 pointer-coarse:min-h-11 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800"
+                >
+                  <option value="">Use AI label</option>
+                  <option value="high">High Risk</option>
+                  <option value="medium">Medium Risk</option>
+                  <option value="low">Low Risk</option>
+                </select>
+              </section>
+
+              <InterventionChecklistPanel studentId={student.id} accountUid={assignedUid} studentName={student.name} teacherId={teacherId} />
+
+              <AssignTaskPanel
+                studentUid={assignedUid}
+                studentName={student.name}
+                hasAccount={student.hasRegisteredAccount === true}
+                teacherId={teacherId}
+                teacherName={teacherName}
+              />
 
               {/* AI Analysis Banner — light mint green */}
               <div className="bg-gradient-to-br from-[#ecfdf5] via-[#f0fdf4] to-[#f7fdf9] backdrop-blur-[12px] rounded-[20px] p-[24px] border border-emerald-100 shadow-[0_4px_16px_rgba(16,185,129,0.08)] relative overflow-hidden">
@@ -5810,8 +5959,8 @@ const InterventionView: React.FC<{
             <img src={student.avatar} alt={student.name} className="w-[96px] h-[96px] rounded-full object-cover shadow-[0_8px_16px_rgba(0,0,0,0.1)] mb-4 border-4 border-white z-10 relative" />
             <h2 className="text-[20px] font-semibold text-[#1e293b] mb-1">{student.name}</h2>
             <p className="text-[11px] font-semibold text-[#64748b] mb-3 uppercase tracking-wider">ID: {student.id.substring(0, 8)}</p>
-            <span className={`text-[11px] font-semibold px-3 py-1 rounded-[14px] border ${(interventionPlan?.risk_level || '').includes('Critical') ? 'text-red-700 bg-red-50 border-red-200 animate-pulse' : student.riskLevel === 'high' || (interventionPlan?.risk_level || '').includes('High') ? 'text-rose-600 bg-rose-50 border-rose-100' : student.riskLevel === 'medium' || (interventionPlan?.risk_level || '').includes('Medium') ? 'text-amber-600 bg-amber-50 border-amber-100' : 'text-emerald-600 bg-emerald-50 border-emerald-100'}`}>
-              {interventionPlan?.risk_level || (student.riskLevel === 'high' ? 'High Risk' : student.riskLevel === 'medium' ? 'Medium Risk' : 'Low Risk')}
+            <span className={`text-[11px] font-semibold px-3 py-1 rounded-[14px] border ${planRisk.includes('Critical') ? 'text-red-700 bg-red-50 border-red-200 animate-pulse' : student.riskLevel === 'high' || planRisk.includes('High') ? 'text-rose-600 bg-rose-50 border-rose-100' : student.riskLevel === 'medium' || planRisk.includes('Medium') ? 'text-amber-600 bg-amber-50 border-amber-100' : 'text-emerald-600 bg-emerald-50 border-emerald-100'}`}>
+              {riskText}
             </span>
           </div>
 

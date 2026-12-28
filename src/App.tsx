@@ -73,6 +73,9 @@ const CompetencyRadarChart = lazy(() =>
 const ModulesPage = lazy(() => import('./components/ModulesPage.tsx'));
 const AIChatPage = lazy(() => import('./components/AIChatPage.tsx'));
 const GradesPage = lazy(() => import('./components/GradesPage.tsx'));
+const TaskBoard = lazy(() => import('./components/TaskBoard.tsx'));
+const FriendsPage = lazy(() => import('./components/FriendsPage.tsx'));
+const InterventionBanner = lazy(() => import('./components/InterventionBanner.tsx'));
 const LeaderboardPage = lazy(() => import('./components/LeaderboardPage.tsx'));
 const QuizBattlePage = lazy(() => import('./components/QuizBattlePage.tsx'));
 const AvatarShop = lazy(() => import('./components/AvatarShop.tsx'));
@@ -236,6 +239,8 @@ const App = ({ authOverride }: AppProps = {}) => {
     'Assessment': '/assessment',
     'Quiz Battle': '/battle',
     'Leaderboard': '/leaderboard',
+    'Tasks': '/tasks',
+    'Friends': '/friends',
     'Grades': '/grades',
     'Avatar Studio': '/avatar',
     'Profile': '/profile',
@@ -250,6 +255,8 @@ const App = ({ authOverride }: AppProps = {}) => {
     '/assessment': 'Assessment',
     '/battle': 'Quiz Battle',
     '/leaderboard': 'Leaderboard',
+    '/tasks': 'Tasks',
+    '/friends': 'Friends',
     '/grades': 'Grades',
     '/avatar': 'Avatar Studio',
     '/profile': 'Profile',
@@ -302,7 +309,7 @@ const App = ({ authOverride }: AppProps = {}) => {
     const path = tabToPath[tab];
     if (path) {
       const params = new URLSearchParams();
-      if (tab === 'Modules' && navigationTarget?.section === 'assigned-quizzes') {
+      if (tab === 'Modules' && navigationTarget?.section) {
         params.set('section', navigationTarget.section);
         if (navigationTarget.quizId) params.set('quizId', navigationTarget.quizId);
       }
@@ -1444,6 +1451,14 @@ const App = ({ authOverride }: AppProps = {}) => {
                   <div className="px-5 sm:px-8 xl:px-12 py-1.5 sm:py-2.5 lg:py-3 flex flex-col gap-3 sm:gap-4 lg:gap-4.5 max-w-7xl 2xl:max-w-[1680px] 3xl:max-w-[1920px] mx-auto w-full">
                     <div className="grid grid-cols-12 gap-4 sm:gap-6 lg:gap-10">
                       <div className="col-span-12 xl:col-span-8 2xl:col-span-9 flex flex-col gap-4 sm:gap-5 md:gap-6 lg:gap-8 pt-0">
+                        {userProfile?.uid && (
+                          <Suspense fallback={null}>
+                            <InterventionBanner
+                              userId={userProfile.uid}
+                              onOpenPlan={() => handleStudentNavigation('Modules', undefined, { section: 'teacher-modules' })}
+                            />
+                          </Suspense>
+                        )}
 
                         <Suspense fallback={dashboardPanelFallback}>
                           <HeroBanner
@@ -1739,6 +1754,14 @@ const App = ({ authOverride }: AppProps = {}) => {
                       currentUserPhoto={profileData.photo}
                       onNavigate={handleStudentNavigation}
                     />
+                  </Suspense>
+                ) : activeTab === 'Tasks' ? (
+                  <Suspense fallback={tabLoadingFallback}>
+                    <TaskBoard userId={userProfile?.uid ?? ''} />
+                  </Suspense>
+                ) : activeTab === 'Friends' ? (
+                  <Suspense fallback={tabLoadingFallback}>
+                    <FriendsPage userId={userProfile?.uid ?? ''} />
                   </Suspense>
                 ) : activeTab === 'Quiz Battle' ? (
                   <Suspense fallback={tabLoadingFallback}>

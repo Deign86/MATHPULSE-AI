@@ -39,14 +39,15 @@ service cloud.firestore {
     }
 
     // LRN, section, and school are administrative fields; clients may only
-    // change them when the authenticated user's stored role is admin.
+    // change them when the authenticated user's stored role is admin. The
+    // teacher-acknowledgment fields gate an at-risk student's progress, so a
+    // student may not clear them; teachers may (with section) on students.
     function protectedProfileFieldsWriteAllowed() {
       let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
       return isAdmin()
-        || !changedKeys.hasAny(['lrn', 'section', 'school'])
+        || !changedKeys.hasAny(['lrn', 'section', 'school', 'teacherAckRequired', 'teacherAcknowledged', 'teacherAcknowledgedAt'])
         || (isTeacher()
           && resource.data.role == 'student'
-          && changedKeys.hasAny(['section'])
           && !changedKeys.hasAny(['lrn', 'school']));
     }
 
@@ -252,6 +253,8 @@ service cloud.firestore {
     match /progress/{docId} {
       allow create: if isTeacherOrAdmin() || (isSignedIn() && isClaimingOwner('userId'));
       allow update: if isTeacherOrAdmin() || (isSignedIn() && isPreservingOwner('userId'));
+      // The id is the student's uid: the app reads a missing record to know it must create it.
+      allow read: if isSelf(docId);
       allow read, delete: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId'));
     }
 
@@ -264,6 +267,7 @@ service cloud.firestore {
     match /achievements/{docId} {
       allow create: if isTeacherOrAdmin() || (isSignedIn() && isClaimingOwner('userId'));
       allow update: if isTeacherOrAdmin() || (isSignedIn() && isPreservingOwner('userId'));
+      allow read: if isSelf(docId);
       allow read, delete: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId'));
     }
 
@@ -280,10 +284,16 @@ service cloud.firestore {
       allow create, delete: if false; // Only backend writes nudges
     }
 
+    // Students keep their own cards; a teacher-assigned card (assignedBy) can
+    // be moved by the student but only staff can create, reassign or delete it.
     match /tasks/{docId} {
-      allow create: if isTeacherOrAdmin() || (isSignedIn() && isClaimingOwner('userId'));
-      allow update: if isTeacherOrAdmin() || (isSignedIn() && isPreservingOwner('userId'));
-      allow read, delete: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId'));
+      allow create: if isTeacherOrAdmin()
+        || (isSignedIn() && isClaimingOwner('userId') && !request.resource.data.keys().hasAny(['assignedBy']));
+      allow update: if isTeacherOrAdmin() || (isSignedIn() && isPreservingOwner('userId')
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['assignedBy', 'assignedByName']));
+      allow read: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId'));
+      allow delete: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId')
+        && !resource.data.keys().hasAny(['assignedBy']));
     }
 
     match /chatSessions/{docId} {
@@ -298,40 +308,23 @@ service cloud.firestore {
       allow read, delete: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId'));
     }
 
+    // One document per pair direction, id = senderId_receiverId. An accepted
+    // request IS the friendship; only the receiver can accept or decline, and
+    // either side can delete (cancel, or unfriend).
     match /friendRequests/{docId} {
-      allow read: if isSignedIn() && (
-        resource.data.senderId == request.auth.uid ||
-        resource.data.receiverId == request.auth.uid ||
-        isTeacherOrAdmin()
-      );
-      allow create, update: if isSignedIn() && (
-        request.resource.data.senderId == request.auth.uid ||
-        request.resource.data.receiverId == request.auth.uid ||
-        isTeacherOrAdmin()
-      );
-      allow delete: if isSignedIn() && (
-        resource.data.senderId == request.auth.uid ||
-        resource.data.receiverId == request.auth.uid ||
-        isAdmin()
-      );
-    }
-
-    match /friendships/{docId} {
-      allow read: if isSignedIn() && (
-        resource.data.user1Id == request.auth.uid ||
-        resource.data.user2Id == request.auth.uid ||
-        isTeacherOrAdmin()
-      );
-      allow create, update: if isSignedIn() && (
-        request.resource.data.user1Id == request.auth.uid ||
-        request.resource.data.user2Id == request.auth.uid ||
-        isTeacherOrAdmin()
-      );
-      allow delete: if isSignedIn() && (
-        resource.data.user1Id == request.auth.uid ||
-        resource.data.user2Id == request.auth.uid ||
-        isAdmin()
-      );
+      allow read: if isSignedIn()
+        && (isExistingOwner('senderId') || isExistingOwner('receiverId') || isTeacherOrAdmin());
+      allow create: if isSignedIn() && isClaimingOwner('senderId')
+        && request.resource.data.receiverId is string
+        && request.resource.data.receiverId != request.auth.uid
+        && docId == request.auth.uid + '_' + request.resource.data.receiverId
+        && request.resource.data.status == 'pending';
+      allow update: if isSignedIn() && isExistingOwner('receiverId')
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['accepted', 'declined']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt']);
+      allow delete: if isSignedIn()
+        && (isExistingOwner('senderId') || isExistingOwner('receiverId') || isAdmin());
     }
 
     match /managedStudents/{studentId} {
@@ -347,6 +340,31 @@ service cloud.firestore {
       // registered auth accounts in users/ are untouched by this.
       allow delete: if isAdmin() || (isTeacher() &&
         resource.data.teacherId == request.auth.uid);
+    }
+
+    // Created by the WRI Cloud Function; staff tick items and acknowledge.
+    match /interventionChecklists/{studentId} {
+      allow read: if isTeacherOrAdmin();
+      allow update: if isTeacherOrAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['items', 'acknowledged', 'acknowledgedAt', 'acknowledgedBy']);
+      allow create, delete: if false;
+    }
+
+    // A teacher's own risk label for a student, id = teacherId_studentId.
+    // Kept apart from managedStudents because WRI recalculation overwrites that.
+    match /riskOverrides/{docId} {
+      allow read: if isAdmin() || (isTeacher() && isExistingOwner('teacherId'));
+      allow create, update: if isTeacher()
+        && isClaimingOwner('teacherId')
+        && docId == request.auth.uid + '_' + request.resource.data.studentId
+        && request.resource.data.level in ['high', 'medium', 'low'];
+      allow delete: if isAdmin() || (isTeacher() && isExistingOwner('teacherId'));
+    }
+
+    // Teacher tools' own settings (e.g. topics excluded from quizzes).
+    match /teachers/{teacherId}/settings/{docId} {
+      allow read, write: if isSelf(teacherId) && isTeacherOrAdmin();
     }
 
     // Subcollection: managedStudents/{studentId}/activityScores
@@ -706,7 +724,10 @@ service cloud.firestore {
       allow read, delete: if isTeacherOrAdmin() || (isSignedIn() && isExistingOwner('userId'));
     }
 
-    // ── Platform Settings (admin-managed, publicly readable) ──
+    match /system/config {
+      allow read, write: if isAdmin();
+    }
+
     // ── Platform Settings (admin-managed, publicly readable) ──
     match /settings/{docId} {
       allow read: if true;
@@ -727,10 +748,7 @@ service cloud.firestore {
     match /modules/{moduleId} {
       allow read: if isSignedIn() && (
         isTeacherOrAdmin()
-        || !resource.data.keys().hasAny(['moduleType'])
-        || resource.data.moduleType != 'teacher_uploaded'
-        || !resource.data.keys().hasAny(['assignedTo'])
-        || isExistingOwner('assignedTo')
+        || resource.data.get('assignedTo', request.auth.uid) == request.auth.uid
       );
       allow create: if isTeacherOrAdmin();
       allow update, delete: if isAdmin() || (isTeacherOrAdmin() && (
