@@ -30,6 +30,6 @@ The local app talks to the live Firebase project `mathpulse-ai-2026`:
 3. The run writes `.e2e/report.json` plus per-attempt traces under `.e2e/artifacts/`.
 
 ## Integration
-- Consumed by manual regression verification; no CI job runs this suite. CI runs `tests/e2e-emulator/` (`e2e.emulator.config.ts`), which uses local Firebase emulators instead of the live project.
+- Consumed by manual regression verification; no CI job runs this suite. CI runs `tests/e2e-emulator/` (`e2e.emulator.config.ts`), which uses local Firebase emulators instead of the live project, and on pull requests `tests/e2e-live-ai/` (`e2e.live-ai.config.ts`), which adds the real backend and the real Claude API.
 - Depends on the local frontend (the runner starts Vite), the local backend (`backend/.env` secrets) and the e2e role accounts.
 - Keep suites local-only (`127.0.0.1`); never point the runner at the production hosting URL.

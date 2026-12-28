@@ -212,3 +212,69 @@ jobs:
           path: .e2e/results/
           include-hidden-files: true
           if-no-files-found: ignore
+
+  live-ai:
+    # Spends Claude API credit, so it runs once per pull request push and not again after the merge.
+    # Forks and Dependabot get no secrets, so their pull requests skip it.
+    if: >-
+      ${{ (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]')
+      || (github.event_name == 'workflow_dispatch' && inputs.requires_ci && inputs.run_backend) }}
+    name: Live AI checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Cache the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-bge-small-en-v1.5
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+
+      - run: npm ci --legacy-peer-deps
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Install browser
+        run: npx @e2e-dev/web install chromium --with-deps
+
+      - name: Generate with the real Claude API in the browser
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+        run: npm run test:e2e:live-ai
+
+      - name: Show the backend log
+        if: ${{ failure() }}
+        # The startup lines name the last characters of the API key.
+        run: grep -v 'key=' .e2e/logs/backend.log | tail -n 300
+
+      - name: Upload failure traces
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-live-ai-results
+          path: .e2e/results/
+          include-hidden-files: true
+          if-no-files-found: ignore

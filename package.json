@@ -125,6 +125,7 @@
     "bones:capture": "npx boneyard-js capture",
     "test": "vitest run --passWithNoTests",
     "test:e2e:emulator": "e2e run --config e2e.emulator.config.ts",
+    "test:e2e:live-ai": "e2e run --config e2e.live-ai.config.ts",
     "test:watch": "vitest",
     "lint": "eslint src --ext .ts,.tsx",
     "lint:ox": "oxlint",
