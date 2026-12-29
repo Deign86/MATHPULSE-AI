@@ -266,7 +266,7 @@ def _normalize_local_space_url(raw_url: str) -> str:
 
 @dataclass
 class InferenceRequest:
-    messages: List[Dict[str, str]]
+    messages: List[Dict[str, Any]]
     model: Optional[str] = None
     task_type: str = "default"
     request_tag: str = ""

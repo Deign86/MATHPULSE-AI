@@ -4,7 +4,7 @@
 Domain operations and transport adapters connecting React features to Firebase and backend APIs.
 
 ## Design
-`apiService.ts` exports `apiService`, `apiFetch`, `warmupBackend`, and named operations such as `generateRagLesson`, `getCurriculumSubjects`, and `getCurriculumTopics`; it centralizes typed fetch, retries, errors, and endpoint contracts. Domain modules include `authService.ts`, `assessmentService.ts`, `progressService.ts`, `chatService.ts`, and `gamificationService.ts`.
+`apiService.ts` exports `apiService`, `apiFetch`, `warmupBackend`, and named operations such as `generateRagLesson`, `getCurriculumSubjects`, and `getCurriculumTopics`; it centralizes typed fetch, retries, errors, and endpoint contracts. Domain modules include `authService.ts`, `assessmentService.ts`, `progressService.ts`, `chatService.ts`, `chatFileService.ts` (files attached to tutor messages), and `gamificationService.ts`.
 `quizService.ts` persists submissions transactionally (`saveQuizResults` writes only `quizSubmissions`; completed assignments emit no duplicate submission and assignment/generated-quiz writes are never required client-side). `lessonService.ts` fetches RAG lessons (`fetchRagLesson` → `POST /api/rag/lesson`); `automationService.ts` fires quiz-submitted automation; `gradesService.ts` persists assessment results for GradesPage visibility.
 
 ## Flow

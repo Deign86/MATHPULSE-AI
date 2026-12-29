@@ -29,7 +29,7 @@ import {
 import { handleRateLimitError } from '../utils/rateLimitHandler';
 import { auth } from '../lib/firebase';
 import { apiUrl } from '../config/env';
-import type { ClassSectionMetadata } from '../types/models';
+import type { ChatFile, ClassSectionMetadata } from '../types/models';
 import type {
   CurriculumGroundedLessonResponse,
   CurriculumGroundedProblemResponse,
@@ -87,9 +87,16 @@ export interface ClassRecordUploadResponse {
   };
 }
 
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+  files?: ChatFile[];
+}
+
 export interface ChatRequest {
   message: string;
-  history: { role: 'user' | 'assistant'; content: string }[];
+  files?: ChatFile[];
+  history: ChatTurn[];
   userId?: string;
   sessionId?: string;
   pastChats?: string;
@@ -105,6 +112,8 @@ export interface ChatCompletionOptions {
   /** Ends the streamed reply early. */
   signal?: AbortSignal;
   pastChats?: string;
+  /** Files attached to the message, already stored under the user's account. */
+  files?: ChatFile[];
   expectedEndMarker?: string;
   completionMode?: 'auto' | 'marker' | 'none';
   continuationMaxRounds?: number;
@@ -1623,11 +1632,11 @@ export const apiService = {
   /** AI Math Tutor Chat (HF Serverless Inference) */
   async chat(
     message: string,
-    history: { role: 'user' | 'assistant'; content: string }[],
+    history: ChatTurn[],
     onChunk?: (chunk: string) => void,
     options?: ChatCompletionOptions,
   ): Promise<ChatResponse> {
-    validateRequired('/api/chat', { message });
+    if (!options?.files?.length) validateRequired('/api/chat', { message });
 
     const requestPayload: ChatRequest = {
       message,
@@ -1635,6 +1644,7 @@ export const apiService = {
       moduleContext: options?.moduleContext,
     };
     if (options?.sessionId) requestPayload.sessionId = options.sessionId;
+    if (options?.files?.length) requestPayload.files = options.files;
     if (options?.pastChats) requestPayload.pastChats = options.pastChats;
     if (options?.expectedEndMarker) requestPayload.expectedEndMarker = options.expectedEndMarker;
     if (options?.completionMode) requestPayload.completionMode = options.completionMode;
@@ -1830,7 +1840,7 @@ export const apiService = {
   /** AI Math Tutor Chat with fallback */
   async chatSafe(
     message: string,
-    history: { role: 'user' | 'assistant'; content: string }[],
+    history: ChatTurn[],
     options?: ChatCompletionOptions,
   ): Promise<{ data: ChatResponse; fromFallback: boolean }> {
     return withFallback(

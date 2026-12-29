@@ -593,17 +593,21 @@ export interface LeadershipGoal {
 }
 
 // Message Types (for AI Chat)
+/** A file attached to a tutor message. Its bytes are stored apart, in `parts` documents. */
+export interface ChatFile {
+  id: string;
+  name: string;
+  type: 'image/jpeg' | 'application/pdf' | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' | 'text/plain';
+  parts: number;
+}
+
 export interface ChatMessage {
   id: string;
   userId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: Date;
-  context?: {
-    subjectId?: string;
-    moduleId?: string;
-    lessonId?: string;
-  };
+  files?: ChatFile[];
 }
 
 export interface ChatSession {

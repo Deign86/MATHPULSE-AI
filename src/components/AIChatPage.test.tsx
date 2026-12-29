@@ -46,6 +46,7 @@ describe('AIChatPage', () => {
       sendMessage: vi.fn(async () => undefined),
       stopReply: vi.fn(),
       retryReply: vi.fn(async () => undefined),
+      editMessage: vi.fn(),
       updateSessionTitle: vi.fn(),
       deleteSession,
       getActiveSession: () => null,

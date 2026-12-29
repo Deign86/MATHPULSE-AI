@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Send, Search, Plus, Trash2, ChevronLeft, Sparkles,
+  Send, Search, Plus, Trash2, Pencil, ChevronLeft, Sparkles,
   Brain, Calculator, BookOpen, FlaskConical, Copy, Check,
   MessageSquare, Clock, Hash, Zap, RotateCcw, Square
 } from 'lucide-react';
@@ -11,6 +11,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { motion, AnimatePresence } from 'motion/react';
 import ChatMarkdown from './ChatMarkdown';
 import UserAvatar from './UserAvatar';
+import ChatUserMessage from './ChatUserMessage';
+import { AttachFilesButton, DraftFileList, useChatDraft } from './ChatDraft';
 import ConfirmModal from './ConfirmModal';
 
 export const QUICK_PROMPTS = [
@@ -58,6 +60,8 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
     sendMessage,
     stopReply,
     retryReply,
+    editMessage,
+    updateSessionTitle,
     deleteSession,
     getActiveSession,
     sessionsLoaded,
@@ -68,7 +72,8 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
   const { userProfile } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [currentMessage, setCurrentMessage] = useState('');
+  const draft = useChatDraft();
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
@@ -153,21 +158,22 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
     if (activeSessionId) setTimeout(() => inputRef.current?.focus(), 100);
   }, [activeSessionId]);
 
-  const handleSendMessage = async (overrideText?: string) => {
-    const text = (overrideText ?? currentMessage).trim();
-    if (!text || isLoading || isSendingMessage || sendLockRef.current) return;
+  /** Sends a ready-made prompt, or what is in the composer when there is none. */
+  const handleSendMessage = async (prompt?: string) => {
+    if ((!prompt && !draft.canSend) || isLoading || isSendingMessage || sendLockRef.current) return;
 
     sendLockRef.current = true;
     setIsSendingMessage(true);
 
     try {
+      const outgoing = prompt ? { text: prompt, files: [] } : await draft.take();
+      if (!outgoing) return;
       let sessionId = activeSessionId;
       if (!sessionId) {
         sessionId = createNewSession();
         setActiveSessionId(sessionId);
       }
-      if (!overrideText) setCurrentMessage('');
-      await sendMessage(sessionId, text);
+      await sendMessage(sessionId, outgoing.text, outgoing.files);
     } finally {
       sendLockRef.current = false;
       setIsSendingMessage(false);
@@ -188,6 +194,12 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
   const handleDeleteSession = (session: { id: string; title: string }, e: React.MouseEvent) => {
     e.stopPropagation();
     setPendingDelete({ id: session.id, title: session.title });
+  };
+
+  const finishRenaming = () => {
+    const title = renaming?.title.trim();
+    if (renaming && title && title !== sessions.find(({ id }) => id === renaming.id)?.title) updateSessionTitle(renaming.id, title);
+    setRenaming(null);
   };
 
   const handleCopyMessage = async (text: string, msgId: string) => {
@@ -261,17 +273,34 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
                 exit={{ opacity: 0, x: -16 }}
                 className="group relative"
               >
+                {renaming?.id === session.id ? (
+                  <input
+                    autoFocus
+                    aria-label="Conversation name"
+                    value={renaming.title}
+                    maxLength={80}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setRenaming({ id: session.id, title: e.target.value })}
+                    onBlur={finishRenaming}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') finishRenaming();
+                      if (e.key === 'Escape') setRenaming(null);
+                    }}
+                    className="w-full p-3 rounded-2xl border border-[#9956DE]/50 bg-white text-sm font-bold text-[#0a1628] outline-none focus-visible:ring-2 focus-visible:ring-[#9956DE]/40"
+                  />
+                ) : (<>
                 <button
                   onClick={() => setActiveSessionId(session.id)}
                   aria-label={`Open conversation: ${session.title}`}
-                  className={`w-full text-left p-3 pr-10 rounded-2xl cursor-pointer transition-all duration-200 border ${
+                  className={`w-full text-left p-3 rounded-2xl cursor-pointer transition-all duration-200 border ${
                     activeSessionId === session.id
                       ? 'border-[#9956DE]/30 shadow-sm'
                       : 'bg-[#fafafa] border-transparent hover:bg-[#f4f4f5] hover:border-[#e4e4e7]'
                   }`}
                   style={activeSessionId === session.id ? { background: 'linear-gradient(to right, rgba(153,86,222,0.09), rgba(114,116,237,0.09))' } : {}}
                 >
-                  <div className="flex items-start justify-between mb-1">
+                  <div className="flex items-start justify-between mb-1 pr-14">
                     <div className="flex items-center gap-2 min-w-0">
                       <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${activeSessionId === session.id ? 'bg-[#9956DE]' : 'bg-[#d4d4d8]'}`} />
                       <h3 className={`text-xs font-bold line-clamp-1 ${activeSessionId === session.id ? 'text-[#9956DE]' : 'text-[#0a1628]'}`}>
@@ -291,12 +320,20 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
                   </div>
                 </button>
                 <button
+                  onClick={() => setRenaming({ id: session.id, title: session.title })}
+                  aria-label={`Rename conversation: ${session.title}`}
+                  className="absolute top-2.5 right-11 p-1 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 hover:bg-[#9956DE]/10 text-[#a1a1aa] hover:text-[#9956DE] transition-all"
+                >
+                  <Pencil size={11} />
+                </button>
+                <button
                   onClick={(e) => handleDeleteSession(session, e)}
                   aria-label={`Delete conversation: ${session.title}`}
                   className="absolute top-2.5 right-2.5 p-1 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-3 hover:bg-red-50 text-[#a1a1aa] hover:text-red-500 transition-all"
                 >
                   <Trash2 size={11} />
                 </button>
+                </>)}
               </motion.div>
             ))}
           </AnimatePresence>
@@ -393,32 +430,28 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
                     )}
 
                     <div className="group relative max-w-[78%] md:max-w-[70%]">
-                      <div
-                        className={`rounded-2xl px-4 py-3 ${
-                          message.sender === 'user'
-                            ? 'text-white rounded-br-sm'
-                            : 'bg-white text-[#0a1628] shadow-sm border border-[#f4f4f5] rounded-bl-sm'
-                        }`}
-                        style={message.sender === 'user' ? { background: 'linear-gradient(135deg, #9956DE, #7274ED)' } : {}}
-                      >
-                        {message.sender === 'user' ? (
-                          <p className="text-sm whitespace-pre-wrap leading-relaxed">{message.text}</p>
-                        ) : (
-                          <ChatMarkdown>{message.text}</ChatMarkdown>
-                        )}
-                        <p className={`text-[10px] mt-1.5 ${message.sender === 'user' ? 'text-white/60' : 'text-[#a1a1aa]'}`}>
-                          {safeTimestamp(message.timestamp)}
-                        </p>
-                      </div>
-
-                      {message.sender !== 'user' && (
-                        <button
-                          onClick={() => handleCopyMessage(message.text, message.id)}
-                          aria-label="Copy message"
-                          className="absolute -top-2 -right-2 p-1.5 bg-white border border-[#e4e4e7] rounded-lg opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-3 text-[#a1a1aa] hover:text-[#9956DE] shadow-sm transition-all"
-                        >
-                          {copiedMsgId === message.id ? <Check size={11} /> : <Copy size={11} />}
-                        </button>
+                      {message.sender === 'user' ? (
+                        <ChatUserMessage
+                          message={message}
+                          time={safeTimestamp(message.timestamp)}
+                          canEdit={!isLoading && !isSendingMessage}
+                          onEdit={(text) => editMessage(activeSessionId, message.id, text)}
+                          className="px-4 py-3 rounded-br-sm bg-linear-135 from-[#9956DE] to-[#7274ED]"
+                        />
+                      ) : (
+                        <>
+                          <div className="rounded-2xl px-4 py-3 bg-white text-[#0a1628] shadow-sm border border-[#f4f4f5] rounded-bl-sm">
+                            <ChatMarkdown>{message.text}</ChatMarkdown>
+                            <p className="text-[10px] mt-1.5 text-[#a1a1aa]">{safeTimestamp(message.timestamp)}</p>
+                          </div>
+                          <button
+                            onClick={() => handleCopyMessage(message.text, message.id)}
+                            aria-label="Copy message"
+                            className="absolute -top-2 -right-2 p-1.5 bg-white border border-[#e4e4e7] rounded-lg opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-3 text-[#a1a1aa] hover:text-[#9956DE] shadow-sm transition-all"
+                          >
+                            {copiedMsgId === message.id ? <Check size={11} /> : <Copy size={11} />}
+                          </button>
+                        </>
                       )}
                     </div>
 
@@ -489,12 +522,15 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
               data-tour="chat-input"
               style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
             >
-              <div className="flex gap-2 items-end bg-[#fafafa] border border-[#e4e4e7] rounded-2xl px-3 py-1.5 transition-all focus-within:border-[#9956DE]/40">
+              <DraftFileList draft={draft} />
+              <div {...draft.dropTarget} className="flex gap-2 items-end bg-[#fafafa] border border-[#e4e4e7] rounded-2xl px-3 py-1.5 transition-all focus-within:border-[#9956DE]/40">
+                <AttachFilesButton draft={draft} className="w-9 h-9 rounded-xl" />
                 <Textarea
                   ref={inputRef}
                   rows={1}
-                  value={currentMessage}
-                  onChange={(e) => setCurrentMessage(e.target.value)}
+                  value={draft.text}
+                  readOnly={draft.isUploading}
+                  onChange={(e) => draft.setText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
                     e.preventDefault();
@@ -514,7 +550,7 @@ const AIChatPage = ({ tourView = null }: AIChatPageProps) => {
                 ) : (
                   <Button
                     onClick={() => handleSendMessage()}
-                    disabled={!currentMessage.trim() || isLoading || isSendingMessage}
+                    disabled={!draft.canSend || isLoading || isSendingMessage}
                     aria-label="Send message"
                     className="w-9 h-9 rounded-xl text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-md hover:shadow-lg flex-shrink-0 p-0 border-0"
                     style={{ background: 'linear-gradient(135deg, #9956DE, #7274ED)' }}

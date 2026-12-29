@@ -4,8 +4,9 @@ import type { User } from 'firebase/auth';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as apiServiceModule from '../services/apiService.ts';
+import * as chatFileService from '../services/chatFileService.ts';
 import * as chatService from '../services/chatService.ts';
-import type { ChatMessage, ChatSession } from '../types/models';
+import type { ChatFile, ChatMessage, ChatSession } from '../types/models';
 import AuthContext, { type AuthContextType } from './AuthContext';
 import { ChatProvider, useChatContext } from './ChatContext';
 
@@ -139,7 +140,7 @@ describe('ChatProvider', () => {
     await settled();
 
     expect(texts()).toEqual(['Explain the derivative step-by-step', 'First, recall']);
-    expect(chatService.addMessageToSession).toHaveBeenLastCalledWith(expect.any(String), 'assistant', 'First, recall', expect.any(String));
+    expect(chatService.addMessageToSession).toHaveBeenLastCalledWith(expect.any(String), 'assistant', 'First, recall', expect.any(String), undefined);
     expect(result.current.isLoading).toBe(false);
     expect(chat).toHaveBeenCalledTimes(1);
   });
@@ -164,6 +165,78 @@ describe('ChatProvider', () => {
     expect(texts()).toEqual(['Explain the derivative step-by-step', 'Sure!']);
     expect(chat.mock.calls[1].slice(0, 2)).toEqual(['Explain the derivative step-by-step', []]);
     await waitFor(() => expect(deleteMessage.mock.calls).toEqual([[replacedId]]));
+  });
+
+  const photo: ChatFile = { id: 'photo-0001', name: 'work.jpg', type: 'image/jpeg', parts: 1 };
+
+  it('answers an edited message anew and forgets what came after it', async () => {
+    const deleteMessage = vi.spyOn(chatService, 'deleteMessage').mockResolvedValue();
+    const updateMessageContent = vi.spyOn(chatService, 'updateMessageContent').mockResolvedValue();
+    const deleteChatFile = vi.spyOn(chatFileService, 'deleteChatFile').mockResolvedValue();
+    const { result, id, reply, texts, settled } = await startReply();
+    act(() => reply.write('First reply'));
+    reply.finish();
+    await settled();
+    await act(() => result.current.sendMessage(id, 'And this one?', [photo]));
+    const [first, ...later] = result.current.sessions[0].messages;
+    await act(() => result.current.editMessage(id, first.id, '  Explain the integral  '));
+
+    expect(texts()).toEqual(['Explain the integral', 'Sure!']);
+    expect(chat.mock.calls.at(-1)?.slice(0, 2)).toEqual(['Explain the integral', []]);
+    expect(updateMessageContent.mock.calls).toEqual([[first.id, 'Explain the integral']]);
+    await waitFor(() => expect(deleteMessage.mock.calls.flat().sort()).toEqual(later.map((message) => message.id).sort()));
+    await waitFor(() => expect(deleteChatFile.mock.calls.map(([file]) => file.id)).toEqual([photo.id]));
+  });
+
+  it('does not edit a reply, or empty a message, or edit while a reply is being written', async () => {
+    const update = vi.spyOn(chatService, 'updateMessageContent').mockResolvedValue();
+    const { result, id, reply, texts, settled } = await startReply();
+    act(() => reply.write('First reply'));
+    const [question] = result.current.sessions[0].messages;
+    await act(() => result.current.editMessage(id, question.id, 'Changed'));
+    reply.finish();
+    await settled();
+    const [, answer] = result.current.sessions[0].messages;
+    await act(() => result.current.editMessage(id, answer.id, 'Changed'));
+    await act(() => result.current.editMessage(id, question.id, '   '));
+
+    expect(texts()).toEqual(['Explain the derivative step-by-step', 'First reply']);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('sends files with their message and again with the next one, and stores them', async () => {
+    vi.spyOn(chatService, 'getUserChatSessions').mockResolvedValue([]);
+    const { result } = renderHook(useChatContext, { wrapper });
+    await waitFor(() => expect(result.current.sessionsLoaded).toBe(true));
+    let id = '';
+    act(() => { id = result.current.createNewSession(); });
+    await act(() => result.current.sendMessage(id, '', [photo]));
+    await act(() => result.current.sendMessage(id, 'Give me a hint'));
+
+    expect(chat.mock.calls[0][3]?.files).toEqual([photo]);
+    expect(chat.mock.calls[1][1][0]).toEqual({ role: 'user', content: '', files: [photo] });
+    expect(chat.mock.calls[1][3]?.files).toBeUndefined();
+    expect(chatService.addMessageToSession).toHaveBeenCalledWith(id, 'user', '', expect.any(String), [photo]);
+    expect(result.current.sessions[0].title).toBe('work.jpg');
+  });
+
+  it('names a chat after its first message but never replaces a chosen name', async () => {
+    vi.spyOn(chatService, 'getUserChatSessions').mockResolvedValue([]);
+    const { result } = renderHook(useChatContext, { wrapper });
+    await waitFor(() => expect(result.current.sessionsLoaded).toBe(true));
+    let named = '';
+    let renamed = '';
+    act(() => { named = result.current.createNewSession(); renamed = result.current.createNewSession(); });
+    act(() => result.current.updateSessionTitle(renamed, 'Finals review'));
+    await act(() => result.current.sendMessage(named, 'What is sin 30?'));
+    await act(() => result.current.sendMessage(renamed, 'What is sin 30?'));
+
+    const titles = Object.fromEntries(result.current.sessions.map((session) => [session.id, session.title]));
+    expect(titles).toEqual({ [named]: 'Trigonometry Help', [renamed]: 'Finals review' });
+    await waitFor(() => expect(vi.mocked(chatService.updateSessionTitle).mock.calls).toEqual(
+      expect.arrayContaining([[renamed, 'Finals review'], [named, 'Trigonometry Help']]),
+    ));
+    expect(chatService.updateSessionTitle).toHaveBeenCalledTimes(2);
   });
 
   it('asks once more without streaming when the connection drops, without repeating text', async () => {

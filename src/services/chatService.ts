@@ -12,7 +12,7 @@ import {
   type FieldValue,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { ChatMessage, ChatSession } from '../types/models';
+import type { ChatFile, ChatMessage, ChatSession } from '../types/models';
 import { toDateSafe } from '../utils/timestamp';
 
 /** Firestore payload for a new chat message; the timestamp uses the server sentinel. */
@@ -36,7 +36,7 @@ interface ChatMessagePayload {  id: string;
   content: string;
   sessionId: string;
   timestamp: FieldValue | null;
-  context?: ChatMessage['context'];
+  files?: ChatFile[];
 }
 
 // Create chat session
@@ -126,11 +126,7 @@ export const addMessageToSession = async (
   content: string,
   /** The id the app already shows the message under, so it can be found again. */
   id: string = doc(collection(db, 'chatMessages')).id,
-  context?: {
-    subjectId?: string;
-    moduleId?: string;
-    lessonId?: string;
-  }
+  files: ChatFile[] = [],
 ): Promise<ChatMessage> => {
   try {
     const messageRef = doc(db, 'chatMessages', id);
@@ -141,8 +137,8 @@ export const addMessageToSession = async (
       content,
       timestamp: new Date(),
     };
-    if (context) {
-      message.context = context;
+    if (files.length > 0) {
+      message.files = files;
     }
 
     // Get session to get userId
@@ -160,8 +156,8 @@ export const addMessageToSession = async (
       sessionId,
       timestamp: serverTimestamp(),
     };
-    if (message.context) {
-      payload.context = message.context;
+    if (message.files) {
+      payload.files = message.files;
     }
 
     // Save message
@@ -203,16 +199,19 @@ export const getSessionMessages = async (sessionId: string, userId: string): Pro
   }
 };
 
+export const updateMessageContent = async (messageId: string, content: string): Promise<void> => {
+  await updateDoc(doc(db, 'chatMessages', messageId), { content });
+};
+
 export const deleteMessage = async (messageId: string): Promise<void> => {
   await deleteDoc(doc(db, 'chatMessages', messageId));
 };
 
-// Update session title
+/** Leaves updatedAt alone: a renamed chat is no more recent than it was. */
 export const updateSessionTitle = async (sessionId: string, title: string): Promise<void> => {
   try {
     await updateDoc(doc(db, 'chatSessions', sessionId), {
       title,
-      updatedAt: serverTimestamp(),
     });
   } catch (error) {
     console.error('Error updating session title:', error);

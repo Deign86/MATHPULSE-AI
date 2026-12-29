@@ -108,18 +108,19 @@ def get_anthropic_client() -> Anthropic:
     )
 
 
-def split_system(messages: Sequence[Mapping[str, str]]) -> Tuple[str, List[Dict[str, str]]]:
+def split_system(messages: Sequence[Mapping[str, Any]]) -> Tuple[str, List[Dict[str, Any]]]:
     """Split chat-style messages into Claude's top-level system prompt and its user/assistant turns.
 
     System messages anywhere in the list are joined in order; blank turns and tool/function turns are dropped,
     and leading assistant turns are dropped because a conversation must open with a user turn.
     """
     system_parts: List[str] = []
-    turns: List[Dict[str, str]] = []
+    turns: List[Dict[str, Any]] = []
     for message in messages:
         role = (message.get("role") or "user").strip().lower()
+        # A user turn with files is a list of content blocks; every other turn is text.
         content = message.get("content") or ""
-        if not content.strip():
+        if isinstance(content, str) and not content.strip():
             continue
         if role == "system":
             system_parts.append(content)
@@ -129,7 +130,7 @@ def split_system(messages: Sequence[Mapping[str, str]]) -> Tuple[str, List[Dict[
 
 
 def _request(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     *,
     model: str,
     max_tokens: int,
@@ -182,7 +183,7 @@ def _raise_if_refused(message: BetaMessage) -> None:
 
 
 def create_message(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     *,
     model: str = "",
     max_tokens: int = 4096,
@@ -242,7 +243,7 @@ def reply_text(message: BetaMessage, *, json_output: bool = False) -> str:
 
 
 def complete_text(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     *,
     model: str = "",
     max_tokens: int = 4096,
@@ -265,7 +266,7 @@ def complete_text(
 
 
 def complete_json(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     *,
     schema: Mapping[str, Any],
     model: str = "",
@@ -289,7 +290,7 @@ def complete_json(
 
 
 def open_stream(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     *,
     model: str = "",
     max_tokens: int = 4096,
@@ -311,7 +312,7 @@ def open_stream(
 
 
 def stream_text(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     *,
     model: str = "",
     max_tokens: int = 4096,

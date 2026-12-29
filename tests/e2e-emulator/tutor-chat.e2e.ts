@@ -4,9 +4,11 @@ import { z } from 'zod';
 import { test } from './fixtures.ts';
 import { composer, writeChat } from './tutorChat.ts';
 
+const chatFile = z.strictObject({ id: z.string(), name: z.string(), type: z.string(), parts: z.number() });
 const chatRequest = z.object({
   message: z.string(),
-  history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })),
+  files: z.array(chatFile).default([]),
+  history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string(), files: z.array(chatFile).optional() })),
   pastChats: z.string().default(''),
 });
 
@@ -139,6 +141,113 @@ test.describe('tutor chat', { session: 'ana', tags: ['student', 'chat'] }, () =>
     await expect(screen.getByText('That is right.', { exact: true })).toHaveCount(0);
     await expect.poll(async () => (await db.list('chatMessages')).map(({ content }) => String(content)).sort())
       .toEqual([...annuities.messages.slice(0, 3), 'Reply 1.'].sort());
+  });
+
+  test('editing a message replaces what followed it, on screen and in storage', async ({ app, screen, browser, db }) => {
+    await writeChat(db, annuities);
+    const sent = await answerChat(browser);
+    await app.open('/chat');
+    await screen.getByText('Annuities', { exact: true }).first().tap();
+    await screen.getByText('I got 1066.19', { exact: true }).last().hover();
+    await screen.getByRole('button', 'Edit message').last().tap();
+    await screen.getByRole('textbox', 'Edit your message').press('Escape');
+    await expect(screen.getByText('I got 1066.19', { exact: true }).last()).toBeVisible();
+
+    await screen.getByRole('button', 'Edit message').first().tap();
+    await screen.getByRole('textbox', 'Edit your message').fill('How do I find a tricycle loan payment?');
+    await screen.getByRole('textbox', 'Edit your message').press('Enter');
+    await screen.getByText('Reply 1.', { exact: true }).last().waitFor();
+
+    expect(sent.map(({ message, history }) => [message, history])).toEqual([['How do I find a tricycle loan payment?', []]]);
+    await expect(screen.getByText('I got 1066.19', { exact: true })).toHaveCount(0);
+    await expect.poll(async () => (await db.list('chatMessages')).map(({ content }) => String(content)).sort())
+      .toEqual(['How do I find a tricycle loan payment?', 'Reply 1.']);
+  });
+
+  test('a renamed chat keeps its name and its place', async ({ app, screen, browser, db }) => {
+    await writeChat(db, annuities);
+    await writeChat(db, { id: 'newer', userId: 'ana', title: 'Limits', daysAgo: 0, messages: ['What is a limit?', 'A value approached.'] });
+    const sent = await answerChat(browser);
+    await app.open('/chat');
+    const rename = screen.getByRole('button', 'Rename conversation: Annuities');
+    const name = screen.getByRole('textbox', 'Conversation name');
+    await rename.tap();
+    await name.fill('Never mind');
+    await name.press('Escape');
+    await rename.tap();
+    await name.fill('Jeepney loan');
+    await name.press('Enter');
+    await expect.poll(async () => (await db.read('chatSessions/loan'))?.title).toBe('Jeepney loan');
+    await browser.reload();
+
+    const chats = screen.getByRole('button', /^Open conversation/);
+    await expect(chats).toHaveCount(2);
+    await expect(chats.first()).toContainText('Limits');
+    await chats.last().tap();
+    await screen.getByPlaceholder(composer).fill('thanks');
+    await screen.getByRole('button', 'Send message').tap();
+    await screen.getByText('Reply 1.', { exact: true }).last().waitFor();
+    expect(sent).toHaveLength(1);
+    await expect(chats.first()).toContainText('Jeepney loan');
+  });
+
+  test('a photo and a document are sent, kept after a reload, and removed with the chat', async ({ app, screen, browser, db }) => {
+    const sent = await answerChat(browser);
+    await app.open('/chat');
+    const picker = browser.locator('input[type="file"][accept*=".pdf"]').first();
+    await picker.setInputFiles('tests/e2e-live-ai/files/my-solution.jpg');
+    await picker.setInputFiles('tests/e2e-live-ai/files/worksheet.pdf');
+    await picker.setInputFiles({ name: 'old.doc', mimeType: 'application/msword', buffer: Buffer.from('x') });
+    await expect(screen.getByRole('alert')).toContainText(/old\.doc can't be read here/);
+    await screen.getByRole('button', 'Remove worksheet.pdf').waitFor();
+    await screen.getByRole('button', 'Send message').tap();
+    await screen.getByText('Reply 1.', { exact: true }).last().waitFor();
+
+    const [{ message, files }] = sent;
+    expect([message, files.map(({ name, type }) => [name, type])]).toEqual(['', [['my-solution.jpg', 'image/jpeg'], ['worksheet.pdf', 'application/pdf']]]);
+    const parts = async () => (await db.list('chatMessages')).filter((entry) => !entry.sessionId);
+    expect((await parts()).map(({ userId }) => userId)).toEqual(['ana', 'ana']);
+
+    await browser.reload();
+    await screen.getByText('my-solution.jpg', { exact: true }).first().tap();
+    // The phone stored this photo sideways, so an upright one is wider than it is tall.
+    const photo = browser.locator('img[alt="my-solution.jpg"]');
+    await photo.waitFor();
+    expect(await browser.evaluate(() => {
+      const image = document.querySelector<HTMLImageElement>('img[alt="my-solution.jpg"]');
+      return [image?.naturalWidth, image?.naturalHeight];
+    })).toEqual([1200, 900]);
+    await screen.getByRole('button', 'Download worksheet.pdf').waitFor();
+    await screen.getByPlaceholder(composer).fill('and the next step?');
+    await screen.getByRole('button', 'Send message').tap();
+    await screen.getByText('Reply 2.', { exact: true }).last().waitFor();
+    expect(sent[1].history.flatMap((turn) => turn.files ?? [])).toEqual(files);
+
+    await screen.getByRole('button', 'Delete conversation: my-solution.jpg').tap();
+    await screen.getByRole('button', 'Delete', { exact: true }).tap();
+    await expect.poll(async () => (await parts()).length).toBe(0);
+  });
+
+  test('the floating tutor takes files and edits too', async ({ app, screen, browser }) => {
+    const sent = await answerChat(browser);
+    await app.open('/');
+    await screen.getByRole('button', 'Open AI tutor chat').tap();
+    const panel = screen.getByRole('dialog', 'AI tutor chat');
+    await browser.locator('[role="dialog"] input[type="file"]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('f(x) = 2x') });
+    await panel.getByRole('button', 'Remove notes.txt').waitFor();
+    await panel.getByRole('textbox').fill('Explain this');
+    await panel.getByRole('button', 'Send message').tap();
+    await panel.getByText('Reply 1.', { exact: true }).last().waitFor();
+    await panel.getByText('Explain this', { exact: true }).hover();
+    await panel.getByRole('button', 'Edit message').tap();
+    await panel.getByRole('textbox', 'Edit your message').press('Escape');
+    await expect(panel).toBeVisible();
+    await panel.getByRole('button', 'Edit message').tap();
+    await panel.getByRole('textbox', 'Edit your message').fill('Explain it simply');
+    await panel.getByRole('button', 'Send edit').tap();
+    await panel.getByText('Reply 2.', { exact: true }).last().waitFor();
+
+    expect(sent.map(({ message, files }) => [message, files.map(({ name }) => name)])).toEqual([['Explain this', ['notes.txt']], ['Explain it simply', ['notes.txt']]]);
   });
 
   test('Shift+Enter writes a second line and Enter sends both', async ({ app, screen, browser }) => {
