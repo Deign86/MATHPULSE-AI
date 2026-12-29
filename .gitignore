@@ -48,7 +48,6 @@ __pycache__/
 *.py[cod]
 *.pyo
 *.pyd
-*.npy
 .venv/
 venv/
 ENV/
@@ -57,7 +56,6 @@ env/
 .mypy_cache/
 
 # Tool / runtime caches
-.e2e/
 .tmp/
 tmp/
 temp/
@@ -76,13 +74,14 @@ ui-debug.log
 **/_kaggle_outputs/
 kaggle_llm_api_job/
 kaggle_merge_job/
-# Chroma vector stores are built by ingest and pulled from Firebase Storage at runtime
 datasets/vectorstore/
-backend/datasets/vectorstore/
+# EXCEPT the ChromaDB sqlite file (needed for RAG at runtime)
+!datasets/vectorstore/chroma.sqlite3
+!datasets/vectorstore/ingest_summary.json
 
 # Curriculum binaries are hosted on HF storage, not in git
-datasets/curriculum/**/*.pdf
-backend/datasets/curriculum/**/*.pdf
+datasets/curriculum/*.pdf
+backend/datasets/curriculum/*.pdf
 
 # Local curriculum PDFs (extracted for analysis, not committed)
 documents/
@@ -94,7 +93,6 @@ documents/
 service-account*.json
 serviceAccountKey*.json
 **/serviceAccountKey.json
-*-firebase-adminsdk-*.json
 
 # Memory bank — local agent notes only, never commit
 memory-bank/
@@ -103,6 +101,10 @@ memory-bank/
 .graphify*
 graphify-out/
 graphify-out/cache/
+
+# GitNexus
+.gitnexus/
+gitnexus.db
 
 # Agent / AI tooling — never commit
 .claude/
@@ -123,12 +125,6 @@ docs/ui-standardization-summary.md
 # Local pi agent state — never commit
 .pi/
 
-# Deepwork local progress state — never commit
-.slim/deepwork/
-
-# Git worktrees — linked checkouts must never be committed
-.worktrees/
-
 # Android / Capacitor build artifacts & signing credentials
 android/.gradle/
 android/build/
@@ -144,19 +140,3 @@ android/.cxx/
 *.keystore
 *.jks
 
-
-# Quiz Battle seed output
-scripts/output/
-
-# Unlazy artifacts: test_rag_lesson_stream.py rewrites .unlazy/ on every backend run; hook state is per-checkout
-.unlazy/
-.unlazy-hook-state.json
-
-# Agent run leftovers: evidence, screenshots, per-lane gate files
-.omo/
-gates/
-audit_screenshots/
-test-results/
-GATES-*.md
-PR_BODY.md
-ci_status.json

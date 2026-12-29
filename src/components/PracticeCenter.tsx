@@ -1,19 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { recordGet } from '../utils/memberOf';
-import { Award, Clock, Target, Zap, Trophy, BookOpen, Layers, PenTool, Loader2, TrendingUp, DollarSign, Brain, Dice5, BarChart3, Crosshair, FlaskConical, ScatterChart, CheckCircle, History, X, type LucideIcon } from 'lucide-react';
+import { Award, Clock, Target, Zap, Trophy, BookOpen, PenTool, Loader2, TrendingUp, DollarSign, Brain, Dice5, BarChart3, Crosshair, FlaskConical, ScatterChart, CheckCircle, History, X, type LucideIcon } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Quiz, QuizAnswerRecord } from './QuizExperience';
-import FlashcardDeck from './FlashcardDeck';
-import MathPulseLoader from './ui/MathPulseLoader';
-import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
-import { SHS_MATH_SUBJECTS, getActiveSubjectIdsForGrade, type SubjectId } from '../data/subjects';
-import { normalizeDiagnosticTopic } from '../lib/diagnosticTopics';
+import { SHS_MATH_SUBJECTS, type SubjectId } from '../data/subjects';
 import {
   fetchPracticeStats,
-  generateFlashcards,
   generatePracticeSession,
-  type Flashcard,
   type PracticeStatsResponse,
 } from '../services/practiceService';
 
@@ -50,46 +44,20 @@ function getUnitStyle(unit: string) {
   return recordGet(UNIT_STYLE, unit) ?? { icon: PenTool, bg: 'bg-slate-500' };
 }
 
-function topicMatchesFocus(topic: TopicCard, focus: string): boolean {
-  const normalizedFocus = focus.trim().toLowerCase();
-  if (!normalizedFocus) return false;
-  const unitFocus = topic.unit === 'Financial Mathematics'
-    ? 'BusinessMath'
-    : normalizeDiagnosticTopic(topic.unit);
-  const diagnosticFocus = normalizeDiagnosticTopic(focus);
-  return (diagnosticFocus !== null && diagnosticFocus === unitFocus)
-    || topic.name.toLowerCase().includes(normalizedFocus)
-    || normalizedFocus.includes(topic.name.toLowerCase());
-}
-
-// Grades and the Diagnostic Breakdown leave a one-shot topic/subject hint before navigating here.
-function consumePracticeFocusHint(): string | null {
-  const hint = sessionStorage.getItem('mathpulse_practice_topic') ?? sessionStorage.getItem('mathpulse_practice_subject');
-  sessionStorage.removeItem('mathpulse_practice_topic');
-  sessionStorage.removeItem('mathpulse_practice_subject');
-  return hint?.trim() || null;
-}
-
 const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, searchQuery = '', allowedSubjectIds, atRiskTopics = [] }) => {
   const { userProfile } = useAuth();
-  const [initialHint] = useState(consumePracticeFocusHint);
-  const hintedSubject = SHS_MATH_SUBJECTS.find((subject) => subject.name.toLowerCase() === initialHint?.toLowerCase());
-  const [selectedSubject, setSelectedSubject] = useState<string>(hintedSubject?.name ?? 'all');
-  const [focusTopic, setFocusTopic] = useState<string | null>(hintedSubject ? null : initialHint);
+  const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedDifficulty, setSelectedDifficulty] = useState<'Easy' | 'Medium' | 'Hard'>('Medium');
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'completed' | 'recommended'>('all');
   const [practiceStats, setPracticeStats] = useState<PracticeStatsResponse | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [generatingTopic, setGeneratingTopic] = useState<string | null>(null);
-  const [flashcardDeck, setFlashcardDeck] = useState<{ topic: string; cards: Flashcard[] } | null>(null);
-  const [loadingFlashcards, setLoadingFlashcards] = useState(false);
   const [historyModal, setHistoryModal] = useState<{ topic: string; items: Array<{ date: string; score: number; difficulty: string }> } | null>(null);
 
   const availableSubjects = useMemo(() => {
-    // Shelved subjects (stats-prob, business-math) stay hidden unless a caller allows them explicitly.
-    const visibleSubjectIds = allowedSubjectIds?.length ? allowedSubjectIds : getActiveSubjectIdsForGrade();
+    if (!allowedSubjectIds || allowedSubjectIds.length === 0) return SHS_MATH_SUBJECTS;
     // SAFETY: trusted internal value already conforms to the asserted type.
-    return SHS_MATH_SUBJECTS.filter((s) => visibleSubjectIds.includes(s.id as SubjectId));
+    return SHS_MATH_SUBJECTS.filter((s) => allowedSubjectIds.includes(s.id as SubjectId));
   }, [allowedSubjectIds]);
 
   // Build dynamic topic cards from curriculum
@@ -144,14 +112,10 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
     return new Map<string, { bestScore: number; attempts: number; history: Array<{ date: string; score: number; difficulty: string }> }>();
   }, [STORAGE_KEY, completionVersion]);
 
-  // Free-text hints (e.g. an AI recommendation) that match no topic are ignored rather than emptying the list.
-  const activeFocus = focusTopic && topicCards.some((topic) => topicMatchesFocus(topic, focusTopic)) ? focusTopic : null;
-
   // Filter topics
   const filteredTopics = useMemo(() => {
     return topicCards.filter((topic) => {
       const subjectMatch = selectedSubject === 'all' || topic.subject === selectedSubject;
-      const focusMatch = !activeFocus || topicMatchesFocus(topic, activeFocus);
       const searchMatch = !searchQuery ||
         topic.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         topic.unit.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -162,12 +126,15 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
       if (selectedFilter === 'completed') {
         statusMatch = completedTopics.has(topic.name.toLowerCase());
       } else if (selectedFilter === 'recommended') {
-        statusMatch = atRiskTopics.some((focus) => topicMatchesFocus(topic, focus));
+        statusMatch = atRiskTopics.some(rt => 
+          topic.name.toLowerCase().includes(rt.toLowerCase()) || 
+          rt.toLowerCase().includes(topic.name.toLowerCase())
+        );
       }
 
-      return subjectMatch && focusMatch && searchMatch && statusMatch;
+      return subjectMatch && searchMatch && statusMatch;
     });
-  }, [topicCards, selectedSubject, activeFocus, searchQuery, selectedFilter, completedTopics, atRiskTopics]);
+  }, [topicCards, selectedSubject, searchQuery, selectedFilter, completedTopics, atRiskTopics]);
 
   // Save a completed quiz to localStorage
 
@@ -177,22 +144,6 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
   // SAFETY: trusted internal value already conforms to the asserted type.
   const totalXPEarned = practiceStats?.totalXPEarned ?? (userProfile as any)?.totalXP ?? 0;
   const avgScore = practiceStats?.averageScore ?? 0;
-
-  const handleOpenFlashcards = async (topic: TopicCard) => {
-    if (!userId || loadingFlashcards || generatingTopic) return;
-    setLoadingFlashcards(true);
-    try {
-      setFlashcardDeck({
-        topic: topic.name,
-        cards: await generateFlashcards({ userId, subject: topic.subject, topic: topic.name }),
-      });
-    } catch (error) {
-      console.error('Failed to generate flashcards:', error);
-      toast.error('Flashcards could not be made right now. Please try again.');
-    } finally {
-      setLoadingFlashcards(false);
-    }
-  };
 
   const handleStartQuiz = useCallback(async (topic: TopicCard) => {
     if (!userId || generatingTopic) return;
@@ -255,7 +206,7 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
     <div className="px-4 sm:px-6 xl:px-10 py-4 sm:py-6">
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-6" data-tour="practice-stats">
+      <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
         <motion.div
           whileHover={{ scale: 1.02 }}
           className="bg-gradient-to-br from-sky-700 to-sky-500 rounded-xl sm:rounded-2xl p-3 sm:p-5 text-white shadow-lg"
@@ -279,7 +230,7 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
               <Zap size={16} className="sm:hidden" />
               <Zap size={24} className="hidden sm:block" />
             </div>
-            <span className="text-base min-[360px]:text-xl sm:text-3xl font-bold tabular-nums">{totalXPEarned.toLocaleString()}</span>
+            <span className="text-xl sm:text-3xl font-bold">{totalXPEarned.toLocaleString()}</span>
           </div>
           <p className="text-[10px] sm:text-sm font-medium text-cyan-100 leading-tight">Total XP Earned</p>
         </motion.div>
@@ -300,7 +251,7 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3 mb-6" data-tour="practice-filters">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 mb-6">
         {/* Subject select */}
         <select
           value={selectedSubject}
@@ -313,21 +264,8 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
           ))}
         </select>
 
-        {activeFocus && (
-          <button
-            type="button"
-            onClick={() => setFocusTopic(null)}
-            aria-label={`Clear focus on ${activeFocus}`}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-50 border-2 border-purple-200 text-xs font-bold text-purple-700 hover:bg-purple-100"
-          >
-            <Target size={14} />
-            Focus: {activeFocus}
-            <X size={14} />
-          </button>
-        )}
-
         {/* Difficulty filter pills */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 bg-white rounded-xl p-1 shadow-sm">
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-white rounded-xl p-1 shadow-sm">
           <span className="px-2 text-xs font-bold text-slate-400">Difficulty:</span>
           {(['Easy', 'Medium', 'Hard'] as const).map((diff) => (
             <button
@@ -346,7 +284,7 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
         </div>
 
         {/* Status filter pills */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 bg-white rounded-xl p-1 shadow-sm">
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-white rounded-xl p-1 shadow-sm">
           {([['all', 'All'], ['completed', 'Completed'], ['recommended', 'Recommended']] as const).map(([key, label]) => (
             <button
               key={key}
@@ -365,26 +303,20 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
         </div>
       </div>
 
-      {loadingFlashcards && (
-        <MathPulseLoader title="Making flashcards..." subtitle="AI is writing cards for this topic" fullScreen={true} />
-      )}
-      {flashcardDeck && (
-        <FlashcardDeck topic={flashcardDeck.topic} cards={flashcardDeck.cards} onClose={() => setFlashcardDeck(null)} />
-      )}
-
       {/* Loading Overlay */}
       {generatingTopic && (
-        <MathPulseLoader
-          title="Generating Quiz..."
-          subtitle="AI is crafting questions from curriculum"
-          fullScreen={true}
-        />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl p-6 flex flex-col items-center gap-3 shadow-xl">
+            <Loader2 size={36} className="animate-spin text-indigo-600" />
+            <p className="font-bold text-slate-700">Generating Quiz...</p>
+            <p className="text-sm text-slate-500">AI is crafting questions from curriculum</p>
+          </div>
+        </div>
       )}
 
       {/* Topics Grid */}
       <div
         className="pr-2 pb-4 rounded-[2rem] border border-slate-200 shadow-inner relative"
-        data-tour="practice-topics"
         style={{
           backgroundImage: 'radial-gradient(#CBD5E1 1px, transparent 1px)',
           backgroundSize: '24px 24px',
@@ -466,14 +398,6 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
                   }`}>
                     {generatingTopic === topic.id ? 'Loading...' : completedTopics.has(topic.name.toLowerCase()) ? 'Retry' : 'Start'}
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Flashcards for ${topic.name}`}
-                    onClick={(event) => { event.stopPropagation(); void handleOpenFlashcards(topic); }}
-                    className="flex items-center gap-1 px-2 py-1 pointer-coarse:min-h-11 rounded-lg text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 transition-colors"
-                  >
-                    <Layers size={12} /> Flashcards
-                  </button>
                   {completedTopics.has(topic.name.toLowerCase()) && (
                     <button
                       onClick={(e) => { e.stopPropagation(); const data = completedTopics.get(topic.name.toLowerCase()); setHistoryModal({ topic: topic.name, items: data?.history || [] }); }}
@@ -491,19 +415,8 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
         {filteredTopics.length === 0 && (
           <div className="flex flex-col items-center justify-center h-64 text-slate-500 relative z-10">
             <Target size={48} className="mb-3" />
-            {selectedFilter === 'recommended' ? (
-              <>
-                <p className="font-medium">No recommended practice topics yet</p>
-                <p className="max-w-lg px-4 text-center text-sm">
-                  Recommended practice topics come from your diagnostic results. Teacher-assigned quizzes appear in the Assigned by your teacher section above.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="font-medium">No topics found</p>
-                <p className="text-sm">Try adjusting your filters or search query</p>
-              </>
-            )}
+            <p className="font-medium">No topics found</p>
+            <p className="text-sm">Try adjusting your filters or search query</p>
           </div>
         )}
       </div>
@@ -515,7 +428,7 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
             onClick={() => setHistoryModal(null)}
           >
             <motion.div
@@ -523,7 +436,7 @@ const PracticeCenter: React.FC<PracticeCenterProps> = ({ userId, onStartQuiz, se
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
               onClick={e => e.stopPropagation()}
-              className="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl max-h-[80dvh] overflow-y-auto"
+              className="bg-white rounded-2xl p-6 max-w-md w-full shadow-2xl max-h-[80vh] overflow-y-auto"
             >
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-black text-slate-800">Quiz History</h3>

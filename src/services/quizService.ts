@@ -1,8 +1,8 @@
 import { db } from '../lib/firebase';
 import {
   collection, doc, setDoc, getDoc, getDocs,
-  query, where, orderBy, updateDoc, deleteDoc, arrayUnion, writeBatch,
-  runTransaction, serverTimestamp,
+  query, where, orderBy, updateDoc, deleteDoc,
+  serverTimestamp,
 } from 'firebase/firestore';
 import type {
   GeneratedQuiz,
@@ -10,9 +10,8 @@ import type {
   GeneratedQuizStatus,
   QuizAnswerRecord,
 } from '../types/models';
-import { apiFetch } from './apiService';
+import { apiUrl } from '../config/env';
 import { z } from 'zod';
-import { toMillisSafe } from '../utils/timestamp';
 
 /** Firebase error fields relevant for index detection; parsing never throws. */
 const firebaseErrorContract = z.looseObject({ code: z.string().optional() }).catch({});
@@ -24,7 +23,30 @@ const isMissingIndexError = <E>(err: E): boolean => {
   return code === 'failed-precondition' && message.includes('requires an index');
 };
 
-const toMillis = <V>(value: V): number => toMillisSafe(value);
+/** Firestore timestamp-like values accepted by toMillis. */
+const timestampLikeValue = z.looseObject({
+  toMillis: z.instanceof(Function).optional(),
+  seconds: z.number().optional(),
+});
+
+const toMillis = <V>(value: V): number => {
+  if (!value) return 0;
+  if (value instanceof Date) return value.getTime();
+
+  const asNumber = z.number().safeParse(value);
+  if (asNumber.success) return asNumber.data;
+
+  const asString = z.string().safeParse(value);
+  if (asString.success) {
+    const parsed = Date.parse(asString.data);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+
+  const maybeTs = timestampLikeValue.safeParse(value);
+  if (maybeTs.success && maybeTs.data.toMillis instanceof Function) return maybeTs.data.toMillis();
+  if (maybeTs.success && maybeTs.data.seconds !== undefined) return maybeTs.data.seconds * 1000;
+  return 0;
+};
 
 // ─── SAVE GENERATED QUIZ TO FIRESTORE ─────────────────────────
 
@@ -81,46 +103,38 @@ export async function deleteGeneratedQuiz(quizId: string): Promise<void> {
 
 export async function assignQuizToStudent(
   quizId: string,
-  studentUid: string,
+  lrn: string,
   teacherId: string,
 ): Promise<void> {
-  const quizRef = doc(db, 'generatedQuizzes', quizId);
-  const assignmentRef = doc(collection(db, 'quizAssignments'));
-  const batch = writeBatch(db);
-
-  batch.update(quizRef, {
+  // Update quiz status
+  await updateDoc(doc(db, 'generatedQuizzes', quizId), {
     status: 'assigned' satisfies GeneratedQuizStatus,
-    'metadata.assignedTo': studentUid,
-    recipientUids: arrayUnion(studentUid),
+    'metadata.assignedTo': lrn,
     assignedBy: teacherId,
     assignedAt: serverTimestamp(),
   });
 
-  batch.set(assignmentRef, {
+  // Create assignment record
+  const assignmentRef = doc(collection(db, 'quizAssignments'));
+  await setDoc(assignmentRef, {
     quizId,
-    assessmentType: 'graded',
-    // `lrn` is the historical field name; assignment ownership uses the student's Auth UID.
-    lrn: studentUid,
+    lrn,
     teacherId,
     status: 'pending',
     assignedAt: serverTimestamp(),
     dueDate: null,
   });
 
-  await batch.commit();
-
-  // Send notification to the student's scoped inbox. Teachers may create
-  // student-appropriate items in a student's subcollection (see
-  // firestore.rules); cross-user writes of teacher-only types stay denied.
-  const { notify } = await import('@/features/notifications');
-  await notify({
-    userId: studentUid,
+  // Send notification to student
+  const notificationRef = doc(collection(db, 'notifications'));
+  await setDoc(notificationRef, {
+    userId: lrn,
     type: 'quiz_assigned',
     title: 'New Quiz Assigned',
     message: 'Your teacher has assigned you a new quiz. Complete it to earn XP!',
-    metadata: { quizId },
-    actionUrl: `/modules?section=assigned-quizzes&quizId=${encodeURIComponent(quizId)}`,
-    recipientRole: 'student',
+    quizId,
+    read: false,
+    createdAt: serverTimestamp(),
   });
 }
 
@@ -177,11 +191,9 @@ export interface PlayableQuiz {
   loadedQuestions: AIQuizQuestion[];
   source: 'ai_generated' | 'adaptive' | 'hardcoded';
   generatedQuizId: string;
-  /** Assignment document id; quiz `id` is set to this for the result-save handoff. */
-  assignmentId?: string;
 }
 
-export function toPlayableQuiz(gen: GeneratedQuiz, assignmentId: string): PlayableQuiz {
+export function toPlayableQuiz(gen: GeneratedQuiz): PlayableQuiz {
   const diffBreak = gen.metadata.difficultyBreakdown;
   const dominantDiff: 'Easy' | 'Medium' | 'Hard' =
     diffBreak.hard >= diffBreak.medium && diffBreak.hard >= diffBreak.easy
@@ -193,7 +205,7 @@ export function toPlayableQuiz(gen: GeneratedQuiz, assignmentId: string): Playab
   const mins = Math.max(5, Math.ceil(gen.questions.length * 1.5));
 
   return {
-    id: assignmentId,
+    id: gen.id,
     title: gen.title,
     subject: gen.metadata.topicsCovered[0] ?? 'Mathematics',
     difficulty: dominantDiff,
@@ -206,19 +218,17 @@ export function toPlayableQuiz(gen: GeneratedQuiz, assignmentId: string): Playab
     loadedQuestions: gen.questions,
     source: 'ai_generated',
     generatedQuizId: gen.id,
-    assignmentId,
   };
 }
 
 // ─── FETCH PENDING QUIZZES FOR STUDENT ───────────────────────
 
-export async function fetchPendingQuizzesForStudent(studentUid: string): Promise<PlayableQuiz[]> {
-  if (!studentUid) return [];
+export async function fetchPendingQuizzesForStudent(lrn: string): Promise<PlayableQuiz[]> {
   let assignmentsSnap;
   try {
     const assignmentsQuery = query(
       collection(db, 'quizAssignments'),
-      where('lrn', '==', studentUid),
+      where('lrn', '==', lrn),
       where('status', '==', 'pending'),
       orderBy('assignedAt', 'desc'),
     );
@@ -228,38 +238,18 @@ export async function fetchPendingQuizzesForStudent(studentUid: string): Promise
 
     const fallbackQuery = query(
       collection(db, 'quizAssignments'),
-      where('lrn', '==', studentUid),
+      where('lrn', '==', lrn),
       where('status', '==', 'pending'),
     );
     assignmentsSnap = await getDocs(fallbackQuery);
   }
 
-  const assignments = [...assignmentsSnap.docs]
-    .sort((a, b) => toMillis(b.data().assignedAt) - toMillis(a.data().assignedAt));
-  const quizReads = await Promise.allSettled(
-    assignments.map(async (assignmentDoc) => {
-      const quizId = z.string().min(1).safeParse(assignmentDoc.data().quizId);
-      if (!quizId.success) return null;
-      const generatedQuiz = await fetchGeneratedQuiz(quizId.data);
-      return generatedQuiz ? toPlayableQuiz(generatedQuiz, assignmentDoc.id) : null;
-    }),
-  );
   const quizzes: PlayableQuiz[] = [];
 
-  quizReads.forEach((quizRead, index) => {
-    if (quizRead.status === 'fulfilled') {
-      if (quizRead.value) quizzes.push(quizRead.value);
-      return;
-    }
-    console.warn(
-      `[quizService] Skipping unreadable pending quiz assignment ${assignments[index].id}:`,
-      quizRead.reason,
-    );
-  });
-
-  if (quizzes.length === 0) {
-    const failedRead = quizReads.find((quizRead) => quizRead.status === 'rejected');
-    if (failedRead?.status === 'rejected') throw failedRead.reason;
+  for (const assignDoc of assignmentsSnap.docs) {
+    const { quizId } = assignDoc.data();
+    const gen = await fetchGeneratedQuiz(quizId);
+    if (gen) quizzes.push(toPlayableQuiz(gen));
   }
 
   return quizzes;
@@ -268,17 +258,21 @@ export async function fetchPendingQuizzesForStudent(studentUid: string): Promise
 // ─── FETCH ADAPTIVE QUIZ ────────────────────────────────────
 
 export async function fetchAdaptiveQuiz(
-  studentUid: string,
+  lrn: string,
   subject: string,
 ): Promise<PlayableQuiz | null> {
   try {
-    const data = await apiFetch<{ questions?: AIQuizQuestion[] }>('/api/quiz/adaptive-select', {
+    const response = await fetch(apiUrl('/api/quiz/adaptive-select'), {
       method: 'POST',
-      body: JSON.stringify({ lrn: studentUid, topicId: subject, numQuestions: 10 }),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lrn, topicId: subject, numQuestions: 10 }),
     });
 
+    if (!response.ok) return null;
+    const data = await response.json();
+
     return {
-      id: `adaptive_${studentUid}_${Date.now()}`,
+      id: `adaptive_${lrn}_${Date.now()}`,
       title: `Adaptive ${subject} Quiz`,
       subject,
       difficulty: 'Medium',
@@ -300,8 +294,8 @@ export async function fetchAdaptiveQuiz(
 // ─── SAVE QUIZ RESULTS ──────────────────────────────────────
 
 export async function saveQuizResults(
-  studentUid: string,
-  assignmentId: string,
+  lrn: string,
+  quizId: string,
   generatedQuizId: string | undefined,
   subject: string,
   source: string,
@@ -311,13 +305,12 @@ export async function saveQuizResults(
   answers: QuizAnswerRecord[],
   questionsMeta: { topic: string; difficulty: string; bloomLevel: string }[],
 ): Promise<void> {
-  const submissionPayload = (submissionId: string) => ({
-    submissionId,
-    studentId: studentUid,
-    // `lrn` is retained for the legacy submission schema, but stores the Auth UID.
-    lrn: studentUid,
-    quizId: generatedQuizId ?? assignmentId,
-    assignmentId: generatedQuizId && assignmentId !== generatedQuizId ? assignmentId : null,
+  const submissionRef = doc(collection(db, 'quizSubmissions'));
+
+  await setDoc(submissionRef, {
+    submissionId: submissionRef.id,
+    lrn,
+    quizId,
     generatedQuizId: generatedQuizId ?? null,
     subject,
     source,
@@ -338,19 +331,32 @@ export async function saveQuizResults(
     submittedAt: serverTimestamp(),
   });
 
-  // Every assigned quiz is single-shot; unassigned practice attempts remain local.
-  const shouldEmitSubmission = await runTransaction(db, async (transaction) => {
-    if (generatedQuizId && assignmentId && assignmentId !== generatedQuizId) {
-      const assignmentRef = doc(db, 'quizAssignments', assignmentId);
-      const assignment = await transaction.get(assignmentRef);
-      if (!assignment.exists() || assignment.data().status !== 'pending') return false;
+  // Mark assignment as completed if this was an assigned quiz
+  if (generatedQuizId) {
+    const assignmentsQuery = query(
+      collection(db, 'quizAssignments'),
+      where('quizId', '==', generatedQuizId),
+      where('lrn', '==', lrn),
+    );
+    const snap = await getDocs(assignmentsQuery);
 
+    for (const d of snap.docs) {
+      await updateDoc(d.ref, {
+        status: 'completed',
+        completedAt: serverTimestamp(),
+        score,
+      });
     }
-    const submissionRef = doc(collection(db, 'quizSubmissions'));
-    transaction.set(submissionRef, submissionPayload(submissionRef.id));
-    return true;
-  });
-  if (!shouldEmitSubmission) return;
+
+    // Also update GeneratedQuiz status
+    try {
+      await updateDoc(doc(db, 'generatedQuizzes', generatedQuizId), {
+        status: 'completed' satisfies GeneratedQuizStatus,
+      });
+    } catch {
+      // non-critical
+    }
+  }
 
   // Pipeline: emit quiz completion event (fire-and-forget)
   try {
@@ -358,10 +364,10 @@ export async function saveQuizResults(
     const ctx = getStudentContext();
     if (ctx) {
       emitPipelineEvent({
-        student_id: studentUid,
+        student_id: lrn,
         event_type: 'quiz',
         event_data: {
-          quiz_id: generatedQuizId ?? assignmentId,
+          quiz_id: quizId,
           topic: questionsMeta[0]?.topic ?? subject,
           score,
           total_questions: answers.length,
@@ -378,13 +384,12 @@ export async function saveQuizResults(
 
 // ─── GET STUDENT COMPETENCY ─────────────────────────────────
 
-export async function getStudentCompetency(studentUid: string) {
-  try {
-    return await apiFetch('/api/quiz/student-competency', {
-      method: 'POST',
-      body: JSON.stringify({ lrn: studentUid }),
-    });
-  } catch {
-    return null;
-  }
+export async function getStudentCompetency(lrn: string) {
+  const response = await fetch(apiUrl('/api/quiz/student-competency'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lrn }),
+  });
+  if (!response.ok) return null;
+  return response.json();
 }

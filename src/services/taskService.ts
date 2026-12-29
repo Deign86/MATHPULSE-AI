@@ -12,11 +12,10 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { z } from 'zod';
-import { toDateSafe } from '../utils/timestamp';
 
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskCategory = 'system' | 'custom';
-export type TaskStatus = 'todo' | 'in_progress' | 'completed';
+export type TaskStatus = 'todo' | 'completed';
 
 export interface TaskRecord {
   id: string;
@@ -27,12 +26,33 @@ export interface TaskRecord {
   priority: TaskPriority;
   category: TaskCategory;
   status: TaskStatus;
-  /** Teacher who assigned the task; absent on the student's own tasks. */
-  assignedBy?: string;
-  assignedByName?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/** Firestore timestamp-like values accepted by toDate. */
+const timestampLikeValue = z.looseObject({
+  toDate: z.instanceof(Function).optional(),
+  seconds: z.number().optional(),
+});
+
+const toDate = <V>(value: V): Date => {
+  if (value instanceof Date) return value;
+
+  const asNumber = z.number().safeParse(value);
+  if (asNumber.success) return new Date(asNumber.data);
+
+  const asString = z.string().safeParse(value);
+  if (asString.success) {
+    const parsed = Date.parse(asString.data);
+    return Number.isNaN(parsed) ? new Date() : new Date(parsed);
+  }
+
+  const record = timestampLikeValue.safeParse(value);
+  if (record.success && record.data.toDate instanceof Function) return record.data.toDate();
+  if (record.success && record.data.seconds !== undefined) return new Date(record.data.seconds * 1000);
+  return new Date();
+};
 
 /** tasks collection document fields read by mapTask; parsing never throws. */
 const taskDocContract = z.looseObject({
@@ -41,26 +61,22 @@ const taskDocContract = z.looseObject({
   description: z.string().catch(''),
   priority: z.enum(['high', 'medium', 'low']).catch('medium'),
   category: z.enum(['system', 'custom']).catch('custom'),
-  status: z.enum(['todo', 'in_progress', 'completed']).catch('todo'),
-  assignedBy: z.string().optional().catch(undefined),
-  assignedByName: z.string().optional().catch(undefined),
+  status: z.string().catch('todo'),
 });
 
-export const mapTask = (id: string, data: DocumentData): TaskRecord => {
+const mapTask = (id: string, data: DocumentData): TaskRecord => {
   const parsed = taskDocContract.parse(data);
   return {
     id,
     userId: parsed.userId,
     title: parsed.title,
     description: parsed.description,
-    dueDate: toDateSafe(data.dueDate),
+    dueDate: toDate(data.dueDate),
     priority: parsed.priority,
     category: parsed.category,
-    status: parsed.status,
-    assignedBy: parsed.assignedBy,
-    assignedByName: parsed.assignedByName,
-    createdAt: toDateSafe(data.createdAt),
-    updatedAt: toDateSafe(data.updatedAt),
+    status: parsed.status === 'completed' ? 'completed' : 'todo',
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
   };
 };
 
@@ -79,7 +95,6 @@ export const createTask = async (
   dueDate: Date,
   priority: TaskPriority,
   category: TaskCategory,
-  assigner?: { uid: string; name: string },
 ): Promise<TaskRecord> => {
   const now = new Date();
   const baseFields = {
@@ -92,11 +107,8 @@ export const createTask = async (
     status: 'todo' as const,
   };
 
-  const assignment = assigner && { assignedBy: assigner.uid, assignedByName: assigner.name };
-
   const ref = await addDoc(collection(db, 'tasks'), {
     ...baseFields,
-    ...assignment,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -104,29 +116,9 @@ export const createTask = async (
   return {
     id: ref.id,
     ...baseFields,
-    ...assignment,
     createdAt: now,
     updatedAt: now,
   };
-};
-
-/** Put a task on a student's board and tell them about it. */
-export const assignTaskToStudent = async (
-  student: { uid: string },
-  teacher: { uid: string; name: string },
-  task: Pick<TaskRecord, 'title' | 'description' | 'dueDate' | 'priority'>,
-): Promise<TaskRecord> => {
-  const created = await createTask(student.uid, task.title, task.description, task.dueDate, task.priority, 'custom', teacher);
-  const { notify } = await import('@/features/notifications');
-  await notify({
-    userId: student.uid,
-    type: 'new_assignment',
-    title: 'New task from your teacher',
-    message: `${created.title}, due ${created.dueDate.toLocaleDateString()}`,
-    actionUrl: '/tasks',
-    recipientRole: 'student',
-  }).catch((error) => console.warn('[taskService] task saved, but the notification failed:', error));
-  return created;
 };
 
 export const updateTaskStatus = async (taskId: string, status: TaskStatus): Promise<void> => {

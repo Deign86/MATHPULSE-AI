@@ -3,8 +3,7 @@ import { BookOpen, Clock, AlertTriangle, Link2, Lock, Hourglass, Info, Graduatio
 import { motion } from 'motion/react';
 import { useSubjectAvailability } from '../hooks/useSubjectAvailability';
 import type { ModuleStatus } from '../data/curriculumModules';
-import { fetchModulePreview } from '../services/aiInsightsService';
-import { pluralize } from '../utils/display';
+import { fetchModulePreview } from '../services/deepseekRagService';
 
 export const THEMES = [
   { bg: 'bg-[#9956DE]', tab: 'bg-[#8544c7]', shadow: 'shadow-[#9956DE]/30' },
@@ -27,12 +26,9 @@ interface ModuleFolderCardProps {
   isRecommended?: boolean;
   /** Callback for "Notify Me" on coming_soon modules */
   onNotifyMe?: (moduleId: string) => void;
-  /** Render in compact format (ideal for side-scrolling carousels) */
-  compact?: boolean;
 }
 
-const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onClick, onPreviewSources, isAtRisk, badgeLabel, precomputedAvailable, isRecommended, onNotifyMe, compact = false }) => {
-  const showReviewBadge = Boolean(isAtRisk && isRecommended);
+const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onClick, onPreviewSources, isAtRisk, badgeLabel, precomputedAvailable, isRecommended, onNotifyMe }) => {
   const theme = THEMES[index % THEMES.length];
   const curriculumBadge = `${module.active_grade_level ?? ''} · ${module.subject ?? 'Module'} ${module.quarter ?? ''}`.trim();
   
@@ -53,19 +49,19 @@ const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onCl
     <motion.div
       role={isAvailable ? 'button' : 'img'}
       tabIndex={isAvailable ? 0 : -1}
-      whileHover={isAvailable ? { y: compact ? -4 : -6 } : undefined}
+      whileHover={isAvailable ? { y: -8 } : undefined}
       onClick={isAvailable ? onClick : undefined}
       onKeyDown={isAvailable ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
-      className={`relative text-left rounded-2xl md:rounded-[1.4rem] overflow-visible h-full ${compact ? 'min-h-[165px] md:min-h-[220px]' : 'min-h-[185px] md:min-h-[290px]'} bg-transparent group w-full flex flex-col ${!isAvailable ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+      className={`relative text-left rounded-2xl md:rounded-[1.4rem] overflow-visible h-full min-h-[185px] md:min-h-[290px] bg-transparent group w-full flex flex-col ${!isAvailable ? 'cursor-not-allowed' : 'cursor-pointer'}`}
     >
       {/* FOLDER TAB */}
       <div 
-        className={`absolute top-0 left-3 md:left-4 ${compact ? 'h-4 md:h-5 w-16 md:w-24' : 'h-5 md:h-7 w-20 md:w-32'} rounded-t-lg md:rounded-t-xl shadow-sm transition-all duration-300 ${theme.tab}`}
+        className={`absolute top-0 left-3 md:left-4 h-5 md:h-7 w-20 md:w-32 rounded-t-lg md:rounded-t-xl shadow-sm transition-colors duration-300 ${theme.tab}`}
       />
 
       {/* FOLDER BODY */}
       <div 
-        className={`relative ${compact ? 'mt-3 md:mt-4 p-3 md:p-4' : 'mt-4 md:mt-6 p-3.5 md:p-6'} rounded-2xl md:rounded-[1.4rem] transition-all duration-300 overflow-hidden flex flex-col h-[calc(100%-16px)] md:h-[calc(100%-24px)] flex-1 ${theme.bg} shadow-[0_12px_28px_-8px_rgba(0,0,0,0.35),0_4px_10px_rgba(0,0,0,0.1)] hover:shadow-[0_18px_36px_-6px_rgba(0,0,0,0.45),0_6px_14px_rgba(0,0,0,0.15)]`}
+        className={`relative mt-4 md:mt-6 rounded-2xl md:rounded-[1.4rem] p-3.5 md:p-6 transition-all duration-300 overflow-hidden flex flex-col h-[calc(100%-16px)] md:h-[calc(100%-24px)] flex-1 ${theme.bg} shadow-[0_18px_30px_-20px_rgba(0,0,0,0.45)] group-hover:shadow-[0_24px_40px_-15px_rgba(0,0,0,0.5)]`}
       >
         {/* SPINE / TOP HIGHLIGHT */}
         <div className="absolute top-0 left-0 right-0 h-1.5 mix-blend-overlay bg-white/40" />
@@ -76,32 +72,24 @@ const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onCl
 
         {/* CONTENT */}
         <div className="relative z-10 flex-1 flex flex-col h-full">
-          <div className="flex items-start justify-end gap-1.5">
-            {/* S4: in compact (carousel) mode the Review badge flows inside the folder body
-                instead of floating past the card edge — an overflow-x scroll container clips
-                anything that crosses its edge mid-scroll. Desktop keeps the floating corner badge. */}
-            {showReviewBadge && compact && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500 text-white px-2.5 py-1 text-[10px] font-black uppercase tracking-wider shadow-lg border border-rose-400">
-                <AlertTriangle size={11} strokeWidth={3} /> Review
-              </span>
-            )}
+          <div className="flex items-start justify-end">
             {(badgeLabel || module.status === 'Locked') && (
-              <span className="px-2.5 py-1 rounded-full bg-black/30 text-white/90 text-[10px] font-black uppercase tracking-wider backdrop-blur-sm border border-white/15 shadow-sm">
+              <span className="px-2.5 py-1 rounded-full bg-black/30 text-white/90 text-[10px] font-black uppercase tracking-wider backdrop-blur-sm">
                 {badgeLabel || 'Locked'}
               </span>
             )}
           </div>
 
-          <h3 className={`${compact ? 'text-sm md:text-lg font-display font-black leading-snug mb-1' : 'text-base md:text-[22px] font-display font-black leading-[1.15] md:leading-[1.1] mb-1.5 md:mb-2'} text-white drop-shadow-sm pr-4 line-clamp-2`}>
+          <h3 className="text-base md:text-[22px] font-display font-black text-white leading-[1.15] md:leading-[1.1] mb-1.5 md:mb-2 drop-shadow-sm pr-4 line-clamp-2">
             {module.title}
           </h3>
 
-          <div className={`${compact ? 'mb-1.5 md:mb-2' : 'mb-2 md:mb-3'} flex flex-wrap gap-1 md:gap-1.5`}>
-            <span className="rounded-full border border-white/30 bg-black/20 backdrop-blur-md px-2 md:px-2.5 py-0.5 md:py-1 text-[9px] md:text-[10px] font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] leading-none">
+          <div className="mb-2 md:mb-3 flex flex-wrap gap-1 md:gap-1.5">
+            <span className="rounded-full border border-white/20 bg-black/15 px-2 md:px-2.5 py-0.5 md:py-1 text-[9px] md:text-[10px] font-bold text-white/95 leading-none">
               {curriculumBadge}
             </span>
             {module.content_domain && (
-              <span className="rounded-full border border-white/30 bg-black/20 backdrop-blur-md px-2 md:px-2.5 py-0.5 md:py-1 text-[9px] md:text-[10px] font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] leading-none">
+              <span className="rounded-full border border-white/20 bg-black/15 px-2 md:px-2.5 py-0.5 md:py-1 text-[9px] md:text-[10px] font-bold text-white/95 leading-none">
                 {module.content_domain}
               </span>
             )}
@@ -112,34 +100,34 @@ const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onCl
             )}
           </div>
 
-          <p className={`text-white/85 ${compact ? 'text-[9px] md:text-xs line-clamp-1 mb-1.5' : 'text-[10px] md:text-[13px] line-clamp-1 md:line-clamp-2 mb-2 md:mb-4'} font-medium leading-snug md:leading-relaxed pr-2 drop-shadow-sm`}>
+          <p className="text-white/85 text-[10px] md:text-[13px] line-clamp-1 md:line-clamp-2 mb-2 md:mb-4 font-medium leading-snug md:leading-relaxed pr-2">
             {module.subtitle || module.description || 'Master this module to unlock the next level of your mathematical journey.'}
           </p>
           
-          <div className={`mt-auto ${compact ? 'space-y-1.5 md:space-y-2.5' : 'space-y-2 md:space-y-4'}`}>
+          <div className="mt-auto space-y-2 md:space-y-4">
             {/* Progress Bar */}
             <div>
               <div className="flex justify-between text-white font-bold text-[10px] md:text-[12px] mb-1 md:mb-1.5 drop-shadow-sm">
                  <span className="opacity-90 uppercase tracking-wider">Progress</span>
                  <span>{module.progress > 0 ? module.progress : 0}%</span>
               </div>
-              <div className="w-full h-1.5 md:h-2 rounded-full bg-black/30 shadow-[inset_0_1.5px_3px_rgba(0,0,0,0.4)] border border-black/10 overflow-hidden">
+              <div className="w-full h-1.5 md:h-2 rounded-full bg-black/20 overflow-hidden shadow-inner">
                  <div
-                   className="h-full bg-gradient-to-r from-white/90 to-white rounded-full shadow-[0_0_8px_rgba(255,255,255,0.6)] transition-all duration-1000 ease-out e-w"
+                   className="h-full bg-white rounded-full transition-all duration-1000 ease-out e-w"
                    // SAFETY: trusted internal value already conforms to the asserted type.
                    style={{ ['--w' as any]: `${module.progress > 0 ? module.progress : 0}%` }}
                  />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-1.5 md:gap-2">
+            <div className="flex items-center justify-between gap-1.5 md:gap-2">
               {/* Lessons & Quizzes Pills - Bottom Left */}
-              <div className="flex flex-wrap items-center gap-1 md:gap-1.5">
-                <div className="flex items-center gap-1 px-1.5 md:px-2 py-0.5 md:py-1 bg-white/25 rounded-md md:rounded-lg text-white font-bold text-[9px] md:text-[11px] backdrop-blur-md shadow-[0_2px_4px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.4)] border border-white/30">
-                  <BookOpen size={10} className="md:w-3 md:h-3 opacity-90" /> {pluralize(module.totalLessons || module.lessons?.length || 0, 'lesson')}
+              <div className="flex flex-wrap md:flex-nowrap items-center gap-1 md:gap-1.5">
+                <div className="flex items-center gap-1 px-1.5 md:px-2 py-0.5 md:py-1 bg-white/20 rounded-md md:rounded-lg text-white font-bold text-[9px] md:text-[11px] backdrop-blur-sm shadow-sm border border-white/10">
+                  <BookOpen size={10} className="md:w-3 md:h-3 opacity-90" /> {module.totalLessons || module.lessons?.length || 0} lessons
                 </div>
-                <div className="flex items-center gap-1 px-1.5 md:px-2 py-0.5 md:py-1 bg-white/25 rounded-md md:rounded-lg text-white font-bold text-[9px] md:text-[11px] backdrop-blur-md shadow-[0_2px_4px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.4)] border border-white/30">
-                  <Clock size={10} className="md:w-3 md:h-3 opacity-90" /> {pluralize(module.totalQuizzes || module.quizzes?.length || 0, 'quiz', 'quizzes')}
+                <div className="flex items-center gap-1 px-1.5 md:px-2 py-0.5 md:py-1 bg-white/20 rounded-md md:rounded-lg text-white font-bold text-[9px] md:text-[11px] backdrop-blur-sm shadow-sm border border-white/10">
+                  <Clock size={10} className="md:w-3 md:h-3 opacity-90" /> {module.totalQuizzes || module.quizzes?.length || 0} quizzes
                 </div>
               </div>
 
@@ -150,7 +138,7 @@ const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onCl
                     event.stopPropagation();
                     onPreviewSources();
                   }}
-                  className="relative flex shrink-0 items-center gap-0.5 md:gap-1 rounded-md md:rounded-lg bg-black/20 hover:bg-black/40 px-1.5 md:px-2 py-1 font-bold uppercase tracking-wider text-white transition-all shadow-sm border border-white/10 leading-none text-[7px] md:text-[8px] pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3.5"
+                  className="flex shrink-0 items-center gap-0.5 md:gap-1 rounded-md md:rounded-lg bg-black/20 hover:bg-black/40 px-1.5 md:px-2 py-1 font-bold uppercase tracking-wider text-white transition-all shadow-sm border border-white/10 leading-none text-[7px] md:text-[8px]"
                 >
                   <Link2 size={8} className="md:w-[10px] md:h-[10px]" />
                   SOURCE
@@ -158,6 +146,18 @@ const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onCl
               )}
             </div>
           </div>
+
+          {isAtRisk && (
+            <div className="absolute -top-3 -right-2 bg-rose-500 text-white px-3 py-1.5 rounded-full text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg border border-rose-400 animate-pulse">
+              <AlertTriangle size={12} strokeWidth={3} /> Review
+            </div>
+          )}
+
+          {status === 'teacher_uploaded' && isAvailable && (
+            <div className="absolute -top-3 -right-2 bg-emerald-500 text-white px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-lg border border-emerald-400">
+              <GraduationCap size={11} strokeWidth={3} /> Teacher Material
+            </div>
+          )}
 
           {!isAvailable && (
             <ModuleStatusOverlay
@@ -171,22 +171,6 @@ const ModuleFolderCard: React.FC<ModuleFolderCardProps> = ({ module, index, onCl
           )}
         </div>
       </div>
-
-      {/* CORNER BADGES — anchored to the card root (overflow-visible), never inside the
-          clipped folder body, so they survive overflow clipping. Compact carousel cards
-          render the Review badge in-flow above instead (see CONTENT row) so nothing
-          floats past the scroll container's edge mid-scroll. */}
-      {showReviewBadge && !compact && (
-        <div className="absolute -top-3 -right-2 z-20 bg-rose-500 text-white px-3 py-1.5 rounded-full text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg border border-rose-400 animate-pulse">
-          <AlertTriangle size={12} strokeWidth={3} /> Review
-        </div>
-      )}
-
-      {status === 'teacher_uploaded' && isAvailable && (
-        <div className="absolute -top-3 -right-2 z-20 bg-emerald-500 text-white px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-lg border border-emerald-400">
-          <GraduationCap size={11} strokeWidth={3} /> Teacher Material
-        </div>
-      )}
     </motion.div>
   );
 };
@@ -202,38 +186,15 @@ interface ModuleStatusOverlayProps {
   onNotifyMe?: (moduleId: string) => void;
 }
 
-type ModulePreview = Awaited<ReturnType<typeof fetchModulePreview>>;
-
-// One AI preview request per module for the page session: every coming-soon card mounts this overlay,
-// and remounts (tab switches, grid re-renders) would otherwise re-run the AI call each time.
-// Failed previews (generated: false) are evicted so a later mount can try again.
-const modulePreviewCache = new Map<string, Promise<ModulePreview>>();
-
-function loadModulePreview(moduleId: string, moduleTitle: string, subject: string, quarter: number): Promise<ModulePreview> {
-  const cacheKey = JSON.stringify([moduleId, moduleTitle, subject, quarter]);
-  const cachedPreview = modulePreviewCache.get(cacheKey);
-  if (cachedPreview) return cachedPreview;
-  const pendingPreview = fetchModulePreview(moduleId, moduleTitle, subject, quarter).then((preview) => {
-    if (!preview.generated) modulePreviewCache.delete(cacheKey);
-    return preview;
-  });
-  modulePreviewCache.set(cacheKey, pendingPreview);
-  return pendingPreview;
-}
-
 const ModuleStatusOverlay: React.FC<ModuleStatusOverlayProps> = ({ moduleStatus, moduleId, moduleTitle, moduleSubject, moduleQuarter, onNotifyMe }) => {
   const [aiPreview, setAiPreview] = useState<string | null>(null);
 
   useEffect(() => {
     if (moduleStatus !== 'coming_soon' || !moduleId || !moduleTitle) return;
     let cancelled = false;
-    loadModulePreview(moduleId, moduleTitle, moduleSubject || 'General Mathematics', moduleQuarter || 1)
+    fetchModulePreview(moduleId, moduleTitle, moduleSubject || 'General Mathematics', moduleQuarter || 1)
       .then((r) => { if (!cancelled && r.generated) setAiPreview(r.ai_overview); })
-      .catch((err) => {
-        // Issue #159: progressive enhancement — the card renders fully without
-        // the AI preview; failure only means the preview stays hidden.
-        console.debug('[ModuleFolderCard] AI preview unavailable:', err);
-      });
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [moduleStatus, moduleId, moduleTitle, moduleSubject, moduleQuarter]);
 

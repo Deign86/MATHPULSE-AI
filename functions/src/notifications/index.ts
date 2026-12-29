@@ -408,38 +408,25 @@ export const sendTestPush = functions.https.onCall(async (data, context) => {
  * `metadata.source === 'fcm_foreground'` — we skip those to avoid a loop
  * (push received → write in-app → trigger sends another push).
  */
-type PushRelayInAppType =
-  | "achievement_unlocked"
-  | "level_up"
-  | "quiz_result"
-  | "new_assignment"
-  | "teacher_announcement"
-  | "streak_milestone"
-  | "risk_alert"
-  | "diagnostic_result";
+const PUSH_RELAYED_INAPP_TYPES = new Set([
+  "achievement_unlocked",
+  "level_up",
+  "quiz_result",
+  "new_assignment",
+  "teacher_announcement",
+  "streak_milestone",
+]);
 
-type PushRelayFcmType = "achievement" | "system" | "grade_posted" | "assignment";
+interface InAppToFcmMap { [key: string]: "achievement" | "system" | "grade_posted" | "assignment"; }
 
-/**
- * Single source for the in-app -> FCM relay. A type absent from this map is not
- * relayed to push, so the gate below reads the map's own keys instead of
- * keeping a second collection of the same vocabulary in sync by hand.
- */
-const INAPP_TO_FCM: Record<PushRelayInAppType, PushRelayFcmType> = {
+const INAPP_TO_FCM: InAppToFcmMap = {
   achievement_unlocked: "achievement",
   level_up: "system",
   quiz_result: "grade_posted",
   new_assignment: "assignment",
   teacher_announcement: "system",
   streak_milestone: "system",
-  risk_alert: "system",
-  diagnostic_result: "grade_posted",
 };
-
-/** `hasOwnProperty` rather than `in` so prototype keys never match. */
-function isPushRelayInAppType(value: string): value is PushRelayInAppType {
-  return Object.prototype.hasOwnProperty.call(INAPP_TO_FCM, value);
-}
 
 export const onInAppNotificationCreated = functions.firestore
   .document("notifications/{userId}/items/{notificationId}")
@@ -451,9 +438,9 @@ export const onInAppNotificationCreated = functions.firestore
     // Echo guard
     if (metadata.source === "fcm_foreground") return;
 
-    if (!isPushRelayInAppType(inAppType)) return;
+    if (!PUSH_RELAYED_INAPP_TYPES.has(inAppType)) return;
 
-    const fcmType = INAPP_TO_FCM[inAppType];
+    const fcmType = INAPP_TO_FCM[inAppType] || "system";
     const title = asString(data.title) || "MathPulse AI";
     const body = asString(data.message) || "";
     const url = asString(data.actionUrl) || "/";

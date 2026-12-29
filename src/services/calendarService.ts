@@ -1,6 +1,5 @@
 import {
   collection,
-  deleteField,
   doc,
   setDoc,
   updateDoc,
@@ -11,9 +10,7 @@ import {
   where,
   limit,
   Unsubscribe,
-  type DocumentData,
   type FirestoreError,
-  type UpdateData,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import type { CalendarEvent } from '../types/models';
@@ -55,7 +52,6 @@ export const createCalendarEvent = async (
   userId: string,
   payload: {
     title: string;
-    classId?: string;
     description?: string;
     startTime: Date;
     endTime?: Date;
@@ -67,7 +63,6 @@ export const createCalendarEvent = async (
     id: eventRef.id,
     userId,
     title: payload.title,
-    classId: payload.classId,
     description: payload.description,
     startTime: payload.startTime,
     endTime: payload.endTime,
@@ -75,11 +70,8 @@ export const createCalendarEvent = async (
     createdAt: new Date(),
   };
 
-  const firestoreEvent = Object.fromEntries(
-    Object.entries(event).filter(([, value]) => value !== undefined),
-  );
   await setDoc(eventRef, {
-    ...firestoreEvent,
+    ...event,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -90,17 +82,10 @@ export const createCalendarEvent = async (
 export const updateCalendarEvent = async (
   eventId: string,
   updates: Partial<Pick<CalendarEvent, 'title' | 'description' | 'startTime' | 'endTime' | 'color'>>,
-  clearFields: readonly ('description' | 'endTime')[] = [],
 ): Promise<void> => {
   const eventRef = doc(db, 'calendarEvents', eventId);
-  const firestoreUpdates: UpdateData<DocumentData> = Object.fromEntries(
-    Object.entries(updates).filter(([, value]) => value !== undefined),
-  );
-  for (const field of clearFields) {
-    firestoreUpdates[field] = deleteField();
-  }
   await updateDoc(eventRef, {
-    ...firestoreUpdates,
+    ...updates,
     updatedAt: serverTimestamp(),
   });
 };
